@@ -1332,6 +1332,18 @@
       <button class="btn secondary" id="btnHcExcel" disabled>Exportar a Excel</button>
       <button class="btn secondary" id="btnHcPrint" disabled>Imprimir</button>
     </div>
+    <div id="hcVariosWrap" style="display:none; margin-top:14px;">
+      <div class="row">
+        <div class="field" style="min-width:220px;">
+          <label>Buscar empleado</label>
+          <input type="text" id="hcBuscar" placeholder="Nombre o número...">
+        </div>
+        <button class="btn secondary small" id="hcTodos">Seleccionar todos</button>
+        <button class="btn secondary small" id="hcNinguno">Quitar todos</button>
+        <span class="sub" id="hcContador" style="margin:0;"></span>
+      </div>
+      <div id="hcCheckList" style="max-height:240px; overflow-y:auto; border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-top:10px; background:#fbfcfd;"></div>
+    </div>
     <div id="hcArea" style="margin-top:14px;"></div>
   </section>
 
@@ -3753,14 +3765,49 @@ function hcInit(){
   const sel = document.getElementById('hcEmpleado');
   const cur = sel.value;
   const ids = activeEmployeeIds();
-  sel.innerHTML = '<option value="">-- selecciona --</option><option value="__all__">Todos los empleados (una hoja por cada uno)</option>' + ids.map(id=>`<option value="${id}">${hcEsc(employeeDisplayName(id))} (${id})</option>`).join('');
-  if(cur && (cur==='__all__' || ids.includes(cur))) sel.value = cur;
+  sel.innerHTML = '<option value="">-- selecciona --</option><option value="__some__">Varios empleados (los que yo elija)</option><option value="__all__">Todos los empleados (una hoja por cada uno)</option>' + ids.map(id=>`<option value="${id}">${hcEsc(employeeDisplayName(id))} (${id})</option>`).join('');
+  if(cur && (cur==='__all__' || cur==='__some__' || ids.includes(cur))) sel.value = cur;
+  hcToggleVarios();
   if(!document.getElementById('hcDesde').value || !document.getElementById('hcHasta').value){
     const r = (typeof mondayWeekRange==='function') ? mondayWeekRange(isoDate(new Date())) : null;
     if(r && r.from){ document.getElementById('hcDesde').value = r.from; document.getElementById('hcHasta').value = r.to; }
     else { const t=new Date(); document.getElementById('hcHasta').value = isoDate(t); t.setDate(t.getDate()-6); document.getElementById('hcDesde').value = isoDate(t); }
   }
 }
+function hcSeleccionados(){
+  return Array.from(document.querySelectorAll('#hcCheckList input:checked')).map(i=>i.value);
+}
+function hcActualizaContador(){
+  const n = hcSeleccionados().length;
+  document.getElementById('hcContador').textContent = n ? `${n} seleccionado${n===1?'':'s'}` : 'Ninguno seleccionado';
+}
+function hcRenderCheckList(){
+  const q = (document.getElementById('hcBuscar').value||'').toLowerCase().trim();
+  const marcados = new Set(window._hcMarcados || []);
+  document.querySelectorAll('#hcCheckList input').forEach(cb=>{ if(cb.checked) marcados.add(cb.value); else marcados.delete(cb.value); });
+  window._hcMarcados = Array.from(marcados);
+  const html = activeEmployeeIds().filter(id=>{
+    const n = employeeDisplayName(id).toLowerCase();
+    return !q || n.includes(q) || String(id).includes(q);
+  }).map(id=>`<label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer;"><input type="checkbox" value="${id}" ${marcados.has(id)?'checked':''}> ${hcEsc(employeeDisplayName(id))} <span style="color:var(--ink-soft);">(${id})</span></label>`).join('');
+  document.getElementById('hcCheckList').innerHTML = html || '<span class="sub">Sin empleados.</span>';
+  hcActualizaContador();
+}
+function hcToggleVarios(){
+  const v = document.getElementById('hcEmpleado').value === '__some__';
+  document.getElementById('hcVariosWrap').style.display = v ? 'block' : 'none';
+  if(v) hcRenderCheckList();
+}
+document.getElementById('hcEmpleado').addEventListener('change', hcToggleVarios);
+document.getElementById('hcBuscar').addEventListener('input', hcRenderCheckList);
+document.getElementById('hcCheckList').addEventListener('change', hcActualizaContador);
+document.getElementById('hcTodos').addEventListener('click', ()=>{
+  document.querySelectorAll('#hcCheckList input').forEach(cb=>cb.checked=true); hcActualizaContador();
+});
+document.getElementById('hcNinguno').addEventListener('click', ()=>{
+  window._hcMarcados = [];
+  document.querySelectorAll('#hcCheckList input').forEach(cb=>cb.checked=false); hcActualizaContador();
+});
 function hcRender(){
   const reps = window._hcReps || [];
   const area = document.getElementById('hcArea');
@@ -3773,7 +3820,13 @@ document.getElementById('btnHcCalcular').addEventListener('click', ()=>{
   const from = document.getElementById('hcDesde').value, to = document.getElementById('hcHasta').value;
   if(!id){ toast('Elige un empleado (o "Todos").'); return; }
   if(!from || !to || from>to){ toast('Revisa las fechas: "Desde" debe ser antes que "Hasta".'); return; }
-  const ids = id==='__all__' ? activeEmployeeIds() : [id];
+  let ids;
+  if(id==='__all__') ids = activeEmployeeIds();
+  else if(id==='__some__'){
+    hcRenderCheckList(); // junta lo marcado aunque el buscador esté filtrando
+    ids = sortIdsNumeric(window._hcMarcados || []);
+    if(!ids.length){ toast('Marca al menos un empleado de la lista.'); return; }
+  } else ids = [id];
   window._hcReps = ids.map(i=>hcBuild(i, from, to));
   hcRender();
   ['btnHcVista','btnHcExcel','btnHcPrint'].forEach(b=>document.getElementById(b).disabled=false);
@@ -3783,7 +3836,7 @@ document.getElementById('btnHcModificar').addEventListener('click', ()=>{
   const id = document.getElementById('hcEmpleado').value;
   document.querySelector('nav.tabs button[data-tab="import"]').click();
   const me = document.getElementById('manualEmpleado');
-  if(id && id!=='__all__' && me){ me.value = id; }
+  if(id && id!=='__all__' && id!=='__some__' && me){ me.value = id; }
   const mf = document.getElementById('manualFecha');
   if(mf && !mf.value) mf.value = document.getElementById('hcHasta').value;
   if(typeof renderManualChecadas==='function') renderManualChecadas();
