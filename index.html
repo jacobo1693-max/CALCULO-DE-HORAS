@@ -244,6 +244,24 @@
   #printArea .print-stats{ display:flex; gap:18px; margin-bottom:14px; flex-wrap:wrap; }
   #printArea .print-stats div{ font-size:12.5px; }
   #printArea .print-stats b{ display:block; font-family:var(--mono); font-size:16px; color:var(--navy); }
+
+  .hc-sheet{ background:#fff; color:#000; font-family:Arial,Helvetica,sans-serif; padding:14px 16px; border:1px solid var(--line); border-radius:6px; margin-bottom:18px; overflow-x:auto; }
+  .hc-sheet h1{ font-family:Arial,Helvetica,sans-serif; font-size:24px; font-weight:800; text-align:center; margin:4px 0 8px; padding-bottom:8px; border-bottom:2px solid #000; color:#000; }
+  .hc-sheet table{ border-collapse:collapse; width:100%; font-size:12.5px; margin:0; color:#000; }
+  .hc-sheet th, .hc-sheet td{ border:1px solid #000; padding:3px 6px; text-align:center; vertical-align:middle; background:#fff; color:#000; }
+  .hc-sheet th{ font-weight:700; }
+  .hc-sheet td.l, .hc-sheet th.l{ text-align:left; font-weight:700; }
+  .hc-sheet .red{ color:#d00000; }
+  .hc-sheet .warn{ background:#fff3cd; }
+  .hc-sheet .sec{ background:#e8e8e8; font-weight:700; text-align:left; }
+  .hc-sheet .meta td{ text-align:left; }
+  .hc-sheet .meta td.c{ text-align:center; }
+  .hc-grid{ border-collapse:collapse; width:100%; font-size:12.5px; background:#fff; color:#000; }
+  .hc-grid th{ background:#f0f0f0; border:1px solid #c9c9c9; padding:4px 8px; text-align:left; font-weight:600; }
+  .hc-grid td{ border:1px solid #e1e1e1; padding:3px 8px; }
+  .hc-grid tr:nth-child(odd) td{ background:#fafafa; }
+  .hc-sign{ display:flex; gap:60px; margin-top:46px; }
+  .hc-sign div{ flex:1; border-top:1.4px solid #000; text-align:center; padding-top:5px; font-size:11.5px; }
   .sig-block{ margin-top:44px; }
   .sig-row{ display:flex; gap:60px; }
   .sig-col{ flex:1; }
@@ -291,6 +309,7 @@
       <button data-tab="week">Resumen por periodo</button>
       <button data-tab="calendar">Calendario</button>
       <button data-tab="report">Reporte por empleado</button>
+      <button data-tab="hojachecadas">Hoja de checadas</button>
       <button data-tab="faltas">Faltas y retardos</button>
     </nav>
     <div class="sidebar-foot">Compatible con exportaciones del checador BM160.<br>Los datos se guardan solo en este navegador.</div>
@@ -636,6 +655,10 @@
         <div class="field">
           <label>RFC</label>
           <input type="text" id="empRfc" placeholder="Ej. MEAJ901204TK1">
+        </div>
+        <div class="field">
+          <label>NSS (IMSS)</label>
+          <input type="text" id="empNss" placeholder="11 dígitos">
         </div>
         <div class="field">
           <label>Teléfono (WhatsApp)</label>
@@ -1109,6 +1132,10 @@
           <input type="text" id="cfgCURP" placeholder="Ej. FIPP650331HCHRNT03">
         </div>
         <div class="field">
+          <label>Registro patronal (IMSS)</label>
+          <input type="text" id="cfgRegPatronal" placeholder="Ej. E1234567101">
+        </div>
+        <div class="field">
           <label>Teléfono</label>
           <input type="text" id="cfgTelefono" placeholder="Ej. 625 123 4567">
         </div>
@@ -1280,6 +1307,32 @@
       <button class="btn secondary" id="btnPrintReport" disabled>Imprimir</button>
     </div>
     <div id="reportArea"></div>
+  </section>
+
+  <!-- HOJA DE CHECADAS (formato checador, con datos del patrón y del trabajador) -->
+  <section class="panel" id="panel-hojachecadas">
+    <h2>Hoja de checadas</h2>
+    <p class="sub">Reporte con el mismo formato del reporte del checador: entrada, salida a comer, regreso y todas las demás checadas del día, horas trabajadas por día y total del periodo. Incluye los datos del patrón y del trabajador (CURP, RFC, NSS). Si eliges "Todos", sale una hoja por empleado.</p>
+    <div class="row">
+      <div class="field">
+        <label>Empleado</label>
+        <select id="hcEmpleado"></select>
+      </div>
+      <div class="field">
+        <label>Desde</label>
+        <input type="date" id="hcDesde">
+      </div>
+      <div class="field">
+        <label>Hasta</label>
+        <input type="date" id="hcHasta">
+      </div>
+      <button class="btn" id="btnHcCalcular">Calcular</button>
+      <button class="btn secondary" id="btnHcVista" disabled>Ver como tabla de cálculo</button>
+      <button class="btn secondary" id="btnHcModificar">Modificar eventos</button>
+      <button class="btn secondary" id="btnHcExcel" disabled>Exportar a Excel</button>
+      <button class="btn secondary" id="btnHcPrint" disabled>Imprimir</button>
+    </div>
+    <div id="hcArea" style="margin-top:14px;"></div>
   </section>
 
   <!-- FALTAS Y RETARDOS -->
@@ -1822,6 +1875,7 @@ function applyConfigToForm(){
   document.getElementById('cfgEmpresa').value = CONFIG.empresaNombre || '';
   document.getElementById('cfgRFC').value = CONFIG.rfc || '';
   document.getElementById('cfgCURP').value = CONFIG.curp || '';
+  document.getElementById('cfgRegPatronal').value = CONFIG.regPatronal || '';
   document.getElementById('cfgTelefono').value = CONFIG.telefono || '';
   document.getElementById('cfgLugar').value = CONFIG.empresaLugar || '';
   document.getElementById('cfgGiro').value = CONFIG.giro || '';
@@ -1881,6 +1935,7 @@ document.querySelectorAll('nav.tabs button').forEach(btn=>{
     if(btn.dataset.tab === 'monitoreodia') renderMonitoreoDia();
     if(btn.dataset.tab === 'vacaciones') renderVacacionesResumen();
     if(btn.dataset.tab === 'bonoproduccion') renderBonoProdResumen();
+    if(btn.dataset.tab === 'hojachecadas') hcInit();
   });
 });
 document.querySelectorAll('.subtabs button').forEach(btn=>{
@@ -2284,6 +2339,7 @@ function resetEmployeeForm(){
   document.getElementById('empDomicilio').value='';
   document.getElementById('empCurp').value='';
   document.getElementById('empRfc').value='';
+  document.getElementById('empNss').value='';
   document.getElementById('empTelefono').value='';
   document.getElementById('empFunciones').value='';
   document.getElementById('empBeneficiario').value='';
@@ -2324,6 +2380,7 @@ document.getElementById('btnSaveEmployee').addEventListener('click', ()=>{
     domicilio: document.getElementById('empDomicilio').value.trim(),
     curp: document.getElementById('empCurp').value.trim(),
     rfc: document.getElementById('empRfc').value.trim(),
+    nss: document.getElementById('empNss').value.trim(),
     telefono: document.getElementById('empTelefono').value.trim(),
     funciones: document.getElementById('empFunciones').value.trim(),
     beneficiario: document.getElementById('empBeneficiario').value.trim(),
@@ -2386,6 +2443,7 @@ function editEmployee(id){
   document.getElementById('empDomicilio').value = emp.domicilio || '';
   document.getElementById('empCurp').value = emp.curp || '';
   document.getElementById('empRfc').value = emp.rfc || '';
+  document.getElementById('empNss').value = emp.nss || '';
   document.getElementById('empTelefono').value = emp.telefono || '';
   document.getElementById('empFunciones').value = emp.funciones || '';
   document.getElementById('empBeneficiario').value = emp.beneficiario || '';
@@ -2750,6 +2808,7 @@ document.getElementById('btnSaveConfig').addEventListener('click', ()=>{
   CONFIG.empresaNombre = document.getElementById('cfgEmpresa').value.trim();
   CONFIG.rfc = document.getElementById('cfgRFC').value.trim();
   CONFIG.curp = document.getElementById('cfgCURP').value.trim();
+  CONFIG.regPatronal = document.getElementById('cfgRegPatronal').value.trim();
   CONFIG.telefono = document.getElementById('cfgTelefono').value.trim();
   CONFIG.empresaLugar = document.getElementById('cfgLugar').value.trim();
   CONFIG.giro = document.getElementById('cfgGiro').value.trim();
@@ -3573,6 +3632,202 @@ document.getElementById('btnPrintFR').addEventListener('click', ()=>{
   const modo = document.getElementById('frModo').value;
   const label = modo==='all' ? 'Todos los empleados' : modo==='one' ? employeeDisplayName(document.getElementById('frUnoEmpleado').value) : `${rep.ids.length} empleados seleccionados`;
   printSection('Reporte de faltas y retardos', `${label} · Del ${rep.from} al ${rep.to}`, tableHtml);
+});
+
+
+/* ---------- HOJA DE CHECADAS (formato checador) ---------- */
+const HC_MESES = ['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO','AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE'];
+let HC_VISTA = 'reporte'; // 'reporte' | 'calculo'
+function hcEsc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function hcHHMM(mins){ mins = Math.max(0, Math.round(mins)); return `${pad(Math.floor(mins/60))}:${pad(mins%60)}`; }
+function hcFechaUS(iso){ const [y,m,d] = iso.split('-'); return `${m}/${d}/${y}`; }
+function hcTitulo(from,to){
+  const a = new Date(from+'T00:00:00'), b = new Date(to+'T00:00:00');
+  const da = pad(a.getDate()), db = pad(b.getDate());
+  if(a.getMonth()===b.getMonth() && a.getFullYear()===b.getFullYear()) return `Reporte General DEL ${da} AL ${db} DE ${HC_MESES[b.getMonth()]} ${b.getFullYear()}`;
+  if(a.getFullYear()===b.getFullYear()) return `Reporte General DEL ${da} DE ${HC_MESES[a.getMonth()]} AL ${db} DE ${HC_MESES[b.getMonth()]} ${b.getFullYear()}`;
+  return `Reporte General DEL ${da} DE ${HC_MESES[a.getMonth()]} ${a.getFullYear()} AL ${db} DE ${HC_MESES[b.getMonth()]} ${b.getFullYear()}`;
+}
+function hcTurnoLabel(id, fecha){
+  const emp = EMPLOYEES.find(e=>e.id===id);
+  const sched = getScheduleFor(id, fecha);
+  const t = emp && emp.turnoId ? TURNOS.find(x=>x.id===emp.turnoId) : null;
+  const nombre = t ? t.nombre : 'HORARIO GENERAL';
+  if(sched.entrada && sched.salidaFinal) return `${nombre}(${sched.entrada}-${sched.salidaFinal})`;
+  return nombre;
+}
+function hcBuild(id, from, to){
+  const emp = EMPLOYEES.find(e=>e.id===id) || { id, nombre: employeeDisplayName(id) };
+  const rows = [];
+  let totalMins = 0, diasTrab = 0;
+  dateRange(from, to).forEach(fecha=>{
+    const day = computeDay(id, fecha);
+    const sched = getScheduleFor(id, fecha);
+    const pts = day.punches;
+    if(!pts.length){
+      rows.push({ fecha, vacio:true, turno:'' });
+      return;
+    }
+    diasTrab++;
+    totalMins += day.totalMins;
+    // Todas las checadas del día, de dos en dos (entrada/salida). Si es impar, la última queda como entrada sin salida.
+    const pares = [];
+    for(let i=0;i<pts.length;i+=2) pares.push({ e: pts[i], s: pts[i+1]||null });
+    // Tarde / temprano
+    let tarde = 0, temprano = 0;
+    if(sched.activo && sched.entrada && !sched.flexible && !sched.overnight){
+      const first = new Date(pts[0].ts), last = new Date(pts[pts.length-1].ts);
+      const lateM = first.getHours()*60+first.getMinutes() - timeToMins(sched.entrada);
+      if(lateM > (sched.tolerancia||0)) tarde = lateM;
+      if(sched.salidaFinal && pts.length>=2){
+        const earlyM = timeToMins(sched.salidaFinal) - (last.getHours()*60+last.getMinutes());
+        if(earlyM > 0) temprano = earlyM;
+      }
+    }
+    pares.forEach((par,i)=>{
+      const mins = par.s ? Math.max(0,(par.s.ts-par.e.ts)/60000) : null;
+      const desc = (i>0 && pares[i-1].s) ? Math.max(0,(par.e.ts-pares[i-1].s.ts)/60000) : null;
+      rows.push({
+        fecha, turno: hcTurnoLabel(id,fecha),
+        entrada: par.e.hora.slice(0,5), salida: par.s ? par.s.hora.slice(0,5) : '',
+        trabajado: mins, descanso: desc,
+        tt: i===0 ? { tarde, temprano } : null,
+        totalDia: i===pares.length-1 ? day.totalMins : null,
+        impar: day.incomplete && i===pares.length-1
+      });
+    });
+  });
+  return { id, emp, nombre: emp.nombre, from, to, rows, totalMins, diasTrab };
+}
+function hcDatosBloque(rep){
+  const e = rep.emp;
+  const patron = CONFIG.empresaNombre || '';
+  return `
+  <table class="meta" style="margin-bottom:6px;">
+    <tr><td class="sec" colspan="4">DATOS DEL PATRÓN</td></tr>
+    <tr><td><b>Nombre / Razón social:</b> ${hcEsc(patron)}</td><td><b>RFC:</b> ${hcEsc(CONFIG.rfc)}</td><td><b>Registro patronal IMSS:</b> ${hcEsc(CONFIG.regPatronal)}</td><td><b>CURP:</b> ${hcEsc(CONFIG.curp)}</td></tr>
+    <tr><td colspan="4"><b>Domicilio:</b> ${hcEsc(CONFIG.empresaLugar)}${CONFIG.telefono ? ' &nbsp; <b>Tel:</b> '+hcEsc(CONFIG.telefono) : ''}</td></tr>
+    <tr><td class="sec" colspan="4">DATOS DEL TRABAJADOR</td></tr>
+    <tr><td><b>Nombre:</b> ${hcEsc(e.nombre)}</td><td><b>CURP:</b> ${hcEsc(e.curp)}</td><td><b>RFC:</b> ${hcEsc(e.rfc)}</td><td><b>NSS:</b> ${hcEsc(e.nss)}</td></tr>
+    <tr><td><b>Puesto:</b> ${hcEsc(e.puesto)}</td><td><b>Fecha de ingreso:</b> ${e.fecha ? hcFechaUS(e.fecha) : ''}</td><td colspan="2"><b>Domicilio:</b> ${hcEsc(e.domicilio)}</td></tr>
+  </table>`;
+}
+function hcReporteHtml(rep, conFirmas){
+  const e = rep.emp;
+  const body = rep.rows.map(r=>{
+    if(r.vacio) return `<tr><td>${hcEsc(rep.id)}</td><td>${hcFechaUS(r.fecha)}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+    const tt = r.tt && (r.tt.tarde>0 || r.tt.temprano>0) ? `<span class="red">${Math.floor(r.tt.tarde/60)}:${pad(r.tt.tarde%60)}/ ${Math.floor(r.tt.temprano/60)}:${pad(r.tt.temprano%60)}</span>` : '';
+    return `<tr${r.impar?' class="warn"':''}>
+      <td>${hcEsc(rep.id)}</td><td>${hcFechaUS(r.fecha)}</td><td>${hcEsc(r.turno)}</td>
+      <td>${r.entrada}</td><td>${r.salida || (r.impar?'<span class="red">falta</span>':'')}</td><td></td><td></td>
+      <td>${r.trabajado!=null ? hcHHMM(r.trabajado) : ''}</td><td>${tt}</td>
+      <td>${r.descanso!=null ? hcHHMM(r.descanso) : ''}</td>
+      <td><b>${r.totalDia!=null ? hcHHMM(r.totalDia) : ''}</b></td></tr>`;
+  }).join('');
+  return `<div class="hc-sheet">
+    <h1>${hcTitulo(rep.from, rep.to)}</h1>
+    ${hcDatosBloque(rep)}
+    <table style="margin-bottom:0;">
+      <tr><td class="l" style="width:14%">Departamento</td><td colspan="6">${hcEsc(e.depto)}</td></tr>
+      <tr><td class="l">Desde</td><td colspan="2">${hcFechaUS(rep.from)}</td><td class="l" colspan="2">Hasta</td><td colspan="2">${hcFechaUS(rep.to)}</td></tr>
+      <tr><td class="l">Nombre</td><td colspan="2">${hcEsc(rep.nombre)}</td><td class="l" colspan="2">Número de Tarjeta</td><td colspan="2">${hcEsc(rep.id)}</td></tr>
+    </table>
+    <table>
+      <thead><tr><th>ID</th><th>Fecha</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Redondeo<br>Entrada</th><th>Redondeo<br>Salida</th><th>Trabajado</th><th>Tarde /<br>Temprano</th><th>Descanso</th><th>Total del día</th></tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr><td class="l" colspan="3" style="text-align:left;">Total de Horas Trabajadas</td><td colspan="8" style="text-align:left;"><b>${hcHHMM(rep.totalMins)}</b> &nbsp; (${rep.diasTrab} día${rep.diasTrab===1?'':'s'} con checadas)</td></tr></tfoot>
+    </table>
+    ${conFirmas ? `<div class="hc-sign"><div>${hcEsc(rep.nombre)}<br>Firma del trabajador</div><div>${hcEsc(CONFIG.empresaNombre || 'Patrón')}<br>Firma del patrón o su representante</div></div>` : ''}
+  </div>`;
+}
+function hcCalculoHtml(reps){
+  let h = `<table class="hc-grid"><thead><tr><th style="text-align:right">Número</th><th>Nombre</th><th>Fecha</th><th>Horario</th><th>Entrada</th><th>Salida</th><th>Redondeo Entrada</th><th>Redondeo Salida</th></tr></thead><tbody>`;
+  reps.forEach(rep=>{
+    rep.rows.forEach(r=>{
+      h += `<tr><td style="text-align:right">${hcEsc(rep.id)}</td><td>${hcEsc(rep.nombre)}</td><td>${hcFechaUS(r.fecha)}</td><td>${hcEsc(r.turno||'')}</td><td>${r.entrada||''}</td><td>${r.salida||''}</td><td></td><td></td></tr>`;
+    });
+  });
+  return h + `</tbody></table>`;
+}
+function hcInit(){
+  const sel = document.getElementById('hcEmpleado');
+  const cur = sel.value;
+  const ids = activeEmployeeIds();
+  sel.innerHTML = '<option value="">-- selecciona --</option><option value="__all__">Todos los empleados (una hoja por cada uno)</option>' + ids.map(id=>`<option value="${id}">${hcEsc(employeeDisplayName(id))} (${id})</option>`).join('');
+  if(cur && (cur==='__all__' || ids.includes(cur))) sel.value = cur;
+  if(!document.getElementById('hcDesde').value || !document.getElementById('hcHasta').value){
+    const r = (typeof mondayWeekRange==='function') ? mondayWeekRange(isoDate(new Date())) : null;
+    if(r && r.from){ document.getElementById('hcDesde').value = r.from; document.getElementById('hcHasta').value = r.to; }
+    else { const t=new Date(); document.getElementById('hcHasta').value = isoDate(t); t.setDate(t.getDate()-6); document.getElementById('hcDesde').value = isoDate(t); }
+  }
+}
+function hcRender(){
+  const reps = window._hcReps || [];
+  const area = document.getElementById('hcArea');
+  if(!reps.length){ area.innerHTML=''; return; }
+  area.innerHTML = HC_VISTA==='calculo' ? hcCalculoHtml(reps) : reps.map(r=>hcReporteHtml(r,false)).join('');
+  document.getElementById('btnHcVista').textContent = HC_VISTA==='calculo' ? 'Ver como reporte' : 'Ver como tabla de cálculo';
+}
+document.getElementById('btnHcCalcular').addEventListener('click', ()=>{
+  const id = document.getElementById('hcEmpleado').value;
+  const from = document.getElementById('hcDesde').value, to = document.getElementById('hcHasta').value;
+  if(!id){ toast('Elige un empleado (o "Todos").'); return; }
+  if(!from || !to || from>to){ toast('Revisa las fechas: "Desde" debe ser antes que "Hasta".'); return; }
+  const ids = id==='__all__' ? activeEmployeeIds() : [id];
+  window._hcReps = ids.map(i=>hcBuild(i, from, to));
+  hcRender();
+  ['btnHcVista','btnHcExcel','btnHcPrint'].forEach(b=>document.getElementById(b).disabled=false);
+});
+document.getElementById('btnHcVista').addEventListener('click', ()=>{ HC_VISTA = HC_VISTA==='calculo' ? 'reporte' : 'calculo'; hcRender(); });
+document.getElementById('btnHcModificar').addEventListener('click', ()=>{
+  const id = document.getElementById('hcEmpleado').value;
+  document.querySelector('nav.tabs button[data-tab="import"]').click();
+  const me = document.getElementById('manualEmpleado');
+  if(id && id!=='__all__' && me){ me.value = id; }
+  const mf = document.getElementById('manualFecha');
+  if(mf && !mf.value) mf.value = document.getElementById('hcHasta').value;
+  if(typeof renderManualChecadas==='function') renderManualChecadas();
+  const el = document.getElementById('manualEmpleado'); if(el) el.scrollIntoView({behavior:'smooth', block:'center'});
+});
+document.getElementById('btnHcPrint').addEventListener('click', ()=>{
+  const reps = window._hcReps; if(!reps || !reps.length) return;
+  const parts = reps.map((r,i)=>{
+    const ult = i===reps.length-1;
+    return `<div class="${ult?'':'page-break'}" ${ult?'style="page-break-after:avoid;"':''}>${hcReporteHtml(r,true)}</div>`;
+  }).join('');
+  document.getElementById('printArea').innerHTML = parts;
+  window.print();
+});
+document.getElementById('btnHcExcel').addEventListener('click', async ()=>{
+  const reps = window._hcReps; if(!reps || !reps.length) return;
+  try{ await ensureXLSX(); }catch(e){ toast(e.message); return; }
+  const wb = XLSX.utils.book_new();
+  const used = new Set();
+  reps.forEach(rep=>{
+    const aoa = [
+      [hcTitulo(rep.from, rep.to)], [],
+      ['DATOS DEL PATRÓN'],
+      ['Razón social', CONFIG.empresaNombre||'', 'RFC', CONFIG.rfc||'', 'Registro patronal', CONFIG.regPatronal||''],
+      ['Domicilio', CONFIG.empresaLugar||''],
+      ['DATOS DEL TRABAJADOR'],
+      ['Nombre', rep.nombre, 'CURP', rep.emp.curp||'', 'RFC', rep.emp.rfc||'', 'NSS', rep.emp.nss||''],
+      ['Puesto', rep.emp.puesto||'', 'Fecha de ingreso', rep.emp.fecha||'', 'Departamento', rep.emp.depto||''],
+      [],
+      ['ID','Fecha','Turno','Entrada','Salida','Trabajado','Tarde/Temprano','Descanso','Total del día']
+    ];
+    rep.rows.forEach(r=>{
+      if(r.vacio){ aoa.push([rep.id, hcFechaUS(r.fecha)]); return; }
+      const tt = r.tt && (r.tt.tarde>0||r.tt.temprano>0) ? `${Math.floor(r.tt.tarde/60)}:${pad(r.tt.tarde%60)}/ ${Math.floor(r.tt.temprano/60)}:${pad(r.tt.temprano%60)}` : '';
+      aoa.push([rep.id, hcFechaUS(r.fecha), r.turno, r.entrada, r.salida, r.trabajado!=null?hcHHMM(r.trabajado):'', tt, r.descanso!=null?hcHHMM(r.descanso):'', r.totalDia!=null?hcHHMM(r.totalDia):'']);
+    });
+    aoa.push([]); aoa.push(['Total de Horas Trabajadas', hcHHMM(rep.totalMins)]);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    let base = safeSheetName(`${rep.id}_${rep.nombre}`), name = base, k=1;
+    while(used.has(name)){ name = safeSheetName(base.slice(0,28)+'_'+k); k++; }
+    used.add(name);
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  });
+  XLSX.writeFile(wb, `hoja_checadas_${reps[0].from}_a_${reps[0].to}.xlsx`);
 });
 
 /* ---------- impresión ---------- */
