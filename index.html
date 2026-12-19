@@ -3741,16 +3741,22 @@ function hcReporteHtml(rep, conFirmas){
   }).join('');
   return `<div class="hc-sheet">
     <h1>${hcTitulo(rep.from, rep.to)}</h1>
-    <table style="margin-bottom:0;">
+    <table style="margin-bottom:6px;">
       <colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup>
-      <tr><td class="l">Departamento</td><td colspan="3">${hcEsc(e.depto)}</td></tr>
-      <tr><td class="l">Desde</td><td>${hcFechaUS(rep.from)}</td><td class="l">Hasta</td><td>${hcFechaUS(rep.to)}</td></tr>
+      <tr><td class="sec" colspan="4">PATRÓN</td></tr>
+      <tr><td class="l">Nombre / Razón social</td><td colspan="3">${hcEsc(CONFIG.empresaNombre)}</td></tr>
+      <tr><td class="l">RFC</td><td>${hcEsc(CONFIG.rfc)}</td><td class="l">Registro patronal IMSS</td><td>${hcEsc(hcRegPatronal(e))}</td></tr>
+      <tr><td class="l">Domicilio</td><td colspan="3">${hcEsc(CONFIG.empresaLugar)}</td></tr>
+    </table>
+    <table style="margin-bottom:6px;">
+      <colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup>
+      <tr><td class="sec" colspan="4">TRABAJADOR</td></tr>
       <tr><td class="l">Nombre</td><td>${hcEsc(rep.nombre)}</td><td class="l">Número de Tarjeta</td><td>${hcEsc(rep.id)}</td></tr>
+      <tr><td class="l">Departamento</td><td>${hcEsc(e.depto)}</td><td class="l">Puesto</td><td>${hcEsc(e.puesto)}</td></tr>
       <tr><td class="l">CURP</td><td>${hcEsc(e.curp)}</td><td class="l">RFC</td><td>${hcEsc(e.rfc)}</td></tr>
-      <tr><td class="l">NSS</td><td>${hcEsc(e.nss)}</td><td class="l">Puesto</td><td>${hcEsc(e.puesto)}</td></tr>
-      <tr><td class="l">Fecha de ingreso</td><td>${e.fecha ? hcFechaUS(e.fecha) : ''}</td><td class="l">Domicilio del trabajador</td><td>${hcEsc(e.domicilio)}</td></tr>
-      <tr><td class="l">Patrón</td><td>${hcEsc(CONFIG.empresaNombre)}</td><td class="l">RFC del patrón</td><td>${hcEsc(CONFIG.rfc)}</td></tr>
-      <tr><td class="l">Registro patronal IMSS</td><td>${hcEsc(hcRegPatronal(e))}</td><td class="l">Domicilio del patrón</td><td>${hcEsc(CONFIG.empresaLugar)}</td></tr>
+      <tr><td class="l">NSS</td><td>${hcEsc(e.nss)}</td><td class="l">Fecha de ingreso</td><td>${e.fecha ? hcFechaUS(e.fecha) : ''}</td></tr>
+      <tr><td class="l">Domicilio</td><td colspan="3">${hcEsc(e.domicilio)}</td></tr>
+      <tr><td class="l">Desde</td><td>${hcFechaUS(rep.from)}</td><td class="l">Hasta</td><td>${hcFechaUS(rep.to)}</td></tr>
     </table>
     <table>
       <thead><tr><th>ID</th><th>Fecha</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Redondeo<br>Entrada</th><th>Redondeo<br>Salida</th><th>Trabajado</th><th>Tarde /<br>Temprano</th><th>Descanso</th><th>Total del día</th></tr></thead>
