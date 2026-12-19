@@ -256,6 +256,13 @@
   .hc-sheet .sec{ background:#e8e8e8; font-weight:700; text-align:left; }
   .hc-sheet .meta td{ text-align:left; }
   .hc-sheet .meta td.c{ text-align:center; }
+  .hc-print{ border:none; border-radius:0; padding:0; overflow:visible; page-break-inside:avoid; }
+  .hc-print h1{ font-size:22px; margin:0 0 7px; padding-bottom:5px; }
+  .hc-print table{ font-size:12px; }
+  .hc-print th, .hc-print td{ padding:3px 5px; }
+  .hc-print td.turno{ font-size:10px; white-space:nowrap; }
+  .hc-print .hc-sign{ margin-top:22px; }
+  .hc-print .blank td{ height:26px; }
   .hc-grid{ border-collapse:collapse; width:100%; font-size:12.5px; background:#fff; color:#000; }
   .hc-grid th{ background:#f0f0f0; border:1px solid #c9c9c9; padding:4px 8px; text-align:left; font-weight:600; }
   .hc-grid td{ border:1px solid #e1e1e1; padding:3px 8px; }
@@ -272,6 +279,8 @@
     #printArea, #printArea *{ visibility:visible; }
     #printArea{ display:block !important; position:absolute; left:0; top:0; width:100%; padding:0; }
     #printArea button{ display:none !important; }
+    .shell, .toast{ display:none !important; }
+    html, body{ background:#fff !important; }
     .page-break{ page-break-after: always; }
     #printArea > div:last-child{ page-break-after: avoid !important; }
     table{ font-size:11.5px; }
@@ -1339,6 +1348,7 @@
       <button class="btn secondary" id="btnHcModificar">Modificar eventos</button>
       <button class="btn secondary" id="btnHcExcel" disabled>Exportar a Excel</button>
       <button class="btn secondary" id="btnHcPrint" disabled>Imprimir</button>
+      <button class="btn secondary" id="btnHcBlanco">Imprimir hoja en blanco</button>
     </div>
     <div id="hcVariosWrap" style="display:none; margin-top:14px;">
       <div class="row">
@@ -3733,13 +3743,13 @@ function hcReporteHtml(rep, conFirmas){
     if(r.vacio) return `<tr><td>${hcEsc(rep.id)}</td><td>${hcFechaUS(r.fecha)}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
     const tt = r.tt && (r.tt.tarde>0 || r.tt.temprano>0) ? `<span class="red">${Math.floor(r.tt.tarde/60)}:${pad(r.tt.tarde%60)}/ ${Math.floor(r.tt.temprano/60)}:${pad(r.tt.temprano%60)}</span>` : '';
     return `<tr${r.impar?' class="warn"':''}>
-      <td>${hcEsc(rep.id)}</td><td>${hcFechaUS(r.fecha)}</td><td>${hcEsc(r.turno)}</td>
+      <td>${hcEsc(rep.id)}</td><td>${hcFechaUS(r.fecha)}</td><td class="turno">${hcEsc(r.turno)}</td>
       <td>${r.entrada}</td><td>${r.salida || (r.impar?'<span class="red">falta</span>':'')}</td><td></td><td></td>
       <td>${r.trabajado!=null ? hcHHMM(r.trabajado) : ''}</td><td>${tt}</td>
       <td>${r.descanso!=null ? hcHHMM(r.descanso) : ''}</td>
       <td><b>${r.totalDia!=null ? hcHHMM(r.totalDia) : ''}</b></td></tr>`;
   }).join('');
-  return `<div class="hc-sheet">
+  return `<div class="hc-sheet${conFirmas?' hc-print':''}">
     <h1>${hcTitulo(rep.from, rep.to)}</h1>
     <table style="margin-bottom:6px;">
       <colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup>
@@ -3856,14 +3866,57 @@ document.getElementById('btnHcModificar').addEventListener('click', ()=>{
   if(typeof renderManualChecadas==='function') renderManualChecadas();
   const el = document.getElementById('manualEmpleado'); if(el) el.scrollIntoView({behavior:'smooth', block:'center'});
 });
+const HC_MAX_ALTO = 930; // alto útil (px) de una hoja carta con márgenes; si la hoja es más alta se reduce para que quepa en UNA sola página
+function hcImprimir(html){
+  const area = document.getElementById('printArea');
+  area.innerHTML = html;
+  area.style.cssText = 'display:block; position:absolute; left:-9999px; top:0; width:188mm; visibility:hidden;';
+  area.querySelectorAll('.hc-sheet').forEach(sh=>{
+    sh.style.zoom = '';
+    const h = sh.scrollHeight;
+    if(h > HC_MAX_ALTO) sh.style.zoom = (HC_MAX_ALTO/h).toFixed(3);
+  });
+  area.style.cssText = '';
+  window.print();
+}
+function hcBlankHtml(){
+  const filas = Array.from({length:14}, ()=>`<tr class="blank"><td></td><td></td><td class="turno"></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('');
+  const f = (l)=>`<td class="l">${l}</td><td></td>`;
+  return `<div class="hc-sheet hc-print">
+    <h1>Reporte General DEL ____ AL ____ DE ______________ ______</h1>
+    <table style="margin-bottom:6px;">
+      <colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup>
+      <tr><td class="sec" colspan="4">PATRÓN</td></tr>
+      <tr class="blank"><td class="l">Nombre / Razón social</td><td colspan="3"></td></tr>
+      <tr class="blank">${f('RFC')}${f('Registro patronal IMSS')}</tr>
+      <tr class="blank"><td class="l">Domicilio</td><td colspan="3"></td></tr>
+    </table>
+    <table style="margin-bottom:6px;">
+      <colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup>
+      <tr><td class="sec" colspan="4">TRABAJADOR</td></tr>
+      <tr class="blank">${f('Nombre')}${f('Número de Tarjeta')}</tr>
+      <tr class="blank">${f('Departamento')}${f('Puesto')}</tr>
+      <tr class="blank">${f('CURP')}${f('RFC')}</tr>
+      <tr class="blank">${f('NSS')}${f('Fecha de ingreso')}</tr>
+      <tr class="blank"><td class="l">Domicilio</td><td colspan="3"></td></tr>
+      <tr class="blank">${f('Desde')}${f('Hasta')}</tr>
+    </table>
+    <table>
+      <thead><tr><th>ID</th><th>Fecha</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Redondeo<br>Entrada</th><th>Redondeo<br>Salida</th><th>Trabajado</th><th>Tarde /<br>Temprano</th><th>Descanso</th><th>Total del día</th></tr></thead>
+      <tbody>${filas}</tbody>
+      <tfoot><tr class="blank"><td class="l" colspan="3" style="text-align:left;">Total de Horas Trabajadas</td><td colspan="8"></td></tr></tfoot>
+    </table>
+    <div class="hc-sign"><div>Firma del trabajador</div><div>Firma del patrón o su representante</div></div>
+  </div>`;
+}
+document.getElementById('btnHcBlanco').addEventListener('click', ()=>hcImprimir(hcBlankHtml()));
 document.getElementById('btnHcPrint').addEventListener('click', ()=>{
   const reps = window._hcReps; if(!reps || !reps.length) return;
   const parts = reps.map((r,i)=>{
     const ult = i===reps.length-1;
     return `<div class="${ult?'':'page-break'}" ${ult?'style="page-break-after:avoid;"':''}>${hcReporteHtml(r,true)}</div>`;
   }).join('');
-  document.getElementById('printArea').innerHTML = parts;
-  window.print();
+  hcImprimir(parts);
 });
 document.getElementById('btnHcExcel').addEventListener('click', async ()=>{
   const reps = window._hcReps; if(!reps || !reps.length) return;
