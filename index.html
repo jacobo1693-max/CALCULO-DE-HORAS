@@ -661,6 +661,10 @@
           <input type="text" id="empNss" placeholder="11 dígitos">
         </div>
         <div class="field">
+          <label>Registro patronal</label>
+          <select id="empRegPat"><option value="1">Registro 1</option><option value="2">Registro 2</option></select>
+        </div>
+        <div class="field">
           <label>Teléfono (WhatsApp)</label>
           <input type="text" id="empTelefono" placeholder="Ej. 6251234567">
         </div>
@@ -1132,8 +1136,12 @@
           <input type="text" id="cfgCURP" placeholder="Ej. FIPP650331HCHRNT03">
         </div>
         <div class="field">
-          <label>Registro patronal (IMSS)</label>
+          <label>Registro patronal 1 (IMSS)</label>
           <input type="text" id="cfgRegPatronal" placeholder="Ej. E1234567101">
+        </div>
+        <div class="field">
+          <label>Registro patronal 2 (IMSS)</label>
+          <input type="text" id="cfgRegPatronal2" placeholder="Si tienes otro registro">
         </div>
         <div class="field">
           <label>Teléfono</label>
@@ -1888,6 +1896,7 @@ function applyConfigToForm(){
   document.getElementById('cfgRFC').value = CONFIG.rfc || '';
   document.getElementById('cfgCURP').value = CONFIG.curp || '';
   document.getElementById('cfgRegPatronal').value = CONFIG.regPatronal || '';
+  document.getElementById('cfgRegPatronal2').value = CONFIG.regPatronal2 || '';
   document.getElementById('cfgTelefono').value = CONFIG.telefono || '';
   document.getElementById('cfgLugar').value = CONFIG.empresaLugar || '';
   document.getElementById('cfgGiro').value = CONFIG.giro || '';
@@ -2352,6 +2361,7 @@ function resetEmployeeForm(){
   document.getElementById('empCurp').value='';
   document.getElementById('empRfc').value='';
   document.getElementById('empNss').value='';
+  document.getElementById('empRegPat').value='1';
   document.getElementById('empTelefono').value='';
   document.getElementById('empFunciones').value='';
   document.getElementById('empBeneficiario').value='';
@@ -2393,6 +2403,7 @@ document.getElementById('btnSaveEmployee').addEventListener('click', ()=>{
     curp: document.getElementById('empCurp').value.trim(),
     rfc: document.getElementById('empRfc').value.trim(),
     nss: document.getElementById('empNss').value.trim(),
+    regPat: document.getElementById('empRegPat').value || '1',
     telefono: document.getElementById('empTelefono').value.trim(),
     funciones: document.getElementById('empFunciones').value.trim(),
     beneficiario: document.getElementById('empBeneficiario').value.trim(),
@@ -2456,6 +2467,7 @@ function editEmployee(id){
   document.getElementById('empCurp').value = emp.curp || '';
   document.getElementById('empRfc').value = emp.rfc || '';
   document.getElementById('empNss').value = emp.nss || '';
+  document.getElementById('empRegPat').value = emp.regPat || '1';
   document.getElementById('empTelefono').value = emp.telefono || '';
   document.getElementById('empFunciones').value = emp.funciones || '';
   document.getElementById('empBeneficiario').value = emp.beneficiario || '';
@@ -2821,6 +2833,7 @@ document.getElementById('btnSaveConfig').addEventListener('click', ()=>{
   CONFIG.rfc = document.getElementById('cfgRFC').value.trim();
   CONFIG.curp = document.getElementById('cfgCURP').value.trim();
   CONFIG.regPatronal = document.getElementById('cfgRegPatronal').value.trim();
+  CONFIG.regPatronal2 = document.getElementById('cfgRegPatronal2').value.trim();
   CONFIG.telefono = document.getElementById('cfgTelefono').value.trim();
   CONFIG.empresaLugar = document.getElementById('cfgLugar').value.trim();
   CONFIG.giro = document.getElementById('cfgGiro').value.trim();
@@ -3711,18 +3724,8 @@ function hcBuild(id, from, to){
   });
   return { id, emp, nombre: emp.nombre, from, to, rows, totalMins, diasTrab };
 }
-function hcDatosBloque(rep){
-  const e = rep.emp;
-  const patron = CONFIG.empresaNombre || '';
-  return `
-  <table class="meta" style="margin-bottom:6px;">
-    <tr><td class="sec" colspan="4">DATOS DEL PATRÓN</td></tr>
-    <tr><td><b>Nombre / Razón social:</b> ${hcEsc(patron)}</td><td><b>RFC:</b> ${hcEsc(CONFIG.rfc)}</td><td><b>Registro patronal IMSS:</b> ${hcEsc(CONFIG.regPatronal)}</td><td><b>CURP:</b> ${hcEsc(CONFIG.curp)}</td></tr>
-    <tr><td colspan="4"><b>Domicilio:</b> ${hcEsc(CONFIG.empresaLugar)}${CONFIG.telefono ? ' &nbsp; <b>Tel:</b> '+hcEsc(CONFIG.telefono) : ''}</td></tr>
-    <tr><td class="sec" colspan="4">DATOS DEL TRABAJADOR</td></tr>
-    <tr><td><b>Nombre:</b> ${hcEsc(e.nombre)}</td><td><b>CURP:</b> ${hcEsc(e.curp)}</td><td><b>RFC:</b> ${hcEsc(e.rfc)}</td><td><b>NSS:</b> ${hcEsc(e.nss)}</td></tr>
-    <tr><td><b>Puesto:</b> ${hcEsc(e.puesto)}</td><td><b>Fecha de ingreso:</b> ${e.fecha ? hcFechaUS(e.fecha) : ''}</td><td colspan="2"><b>Domicilio:</b> ${hcEsc(e.domicilio)}</td></tr>
-  </table>`;
+function hcRegPatronal(e){
+  return (e && e.regPat==='2') ? (CONFIG.regPatronal2||'') : (CONFIG.regPatronal||'');
 }
 function hcReporteHtml(rep, conFirmas){
   const e = rep.emp;
@@ -3738,11 +3741,16 @@ function hcReporteHtml(rep, conFirmas){
   }).join('');
   return `<div class="hc-sheet">
     <h1>${hcTitulo(rep.from, rep.to)}</h1>
-    ${hcDatosBloque(rep)}
     <table style="margin-bottom:0;">
-      <tr><td class="l" style="width:14%">Departamento</td><td colspan="6">${hcEsc(e.depto)}</td></tr>
-      <tr><td class="l">Desde</td><td colspan="2">${hcFechaUS(rep.from)}</td><td class="l" colspan="2">Hasta</td><td colspan="2">${hcFechaUS(rep.to)}</td></tr>
-      <tr><td class="l">Nombre</td><td colspan="2">${hcEsc(rep.nombre)}</td><td class="l" colspan="2">Número de Tarjeta</td><td colspan="2">${hcEsc(rep.id)}</td></tr>
+      <colgroup><col style="width:17%"><col style="width:33%"><col style="width:17%"><col style="width:33%"></colgroup>
+      <tr><td class="l">Departamento</td><td colspan="3">${hcEsc(e.depto)}</td></tr>
+      <tr><td class="l">Desde</td><td>${hcFechaUS(rep.from)}</td><td class="l">Hasta</td><td>${hcFechaUS(rep.to)}</td></tr>
+      <tr><td class="l">Nombre</td><td>${hcEsc(rep.nombre)}</td><td class="l">Número de Tarjeta</td><td>${hcEsc(rep.id)}</td></tr>
+      <tr><td class="l">CURP</td><td>${hcEsc(e.curp)}</td><td class="l">RFC</td><td>${hcEsc(e.rfc)}</td></tr>
+      <tr><td class="l">NSS</td><td>${hcEsc(e.nss)}</td><td class="l">Puesto</td><td>${hcEsc(e.puesto)}</td></tr>
+      <tr><td class="l">Fecha de ingreso</td><td>${e.fecha ? hcFechaUS(e.fecha) : ''}</td><td class="l">Domicilio del trabajador</td><td>${hcEsc(e.domicilio)}</td></tr>
+      <tr><td class="l">Patrón</td><td>${hcEsc(CONFIG.empresaNombre)}</td><td class="l">RFC del patrón</td><td>${hcEsc(CONFIG.rfc)}</td></tr>
+      <tr><td class="l">Registro patronal IMSS</td><td>${hcEsc(hcRegPatronal(e))}</td><td class="l">Domicilio del patrón</td><td>${hcEsc(CONFIG.empresaLugar)}</td></tr>
     </table>
     <table>
       <thead><tr><th>ID</th><th>Fecha</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Redondeo<br>Entrada</th><th>Redondeo<br>Salida</th><th>Trabajado</th><th>Tarde /<br>Temprano</th><th>Descanso</th><th>Total del día</th></tr></thead>
@@ -3860,7 +3868,7 @@ document.getElementById('btnHcExcel').addEventListener('click', async ()=>{
     const aoa = [
       [hcTitulo(rep.from, rep.to)], [],
       ['DATOS DEL PATRÓN'],
-      ['Razón social', CONFIG.empresaNombre||'', 'RFC', CONFIG.rfc||'', 'Registro patronal', CONFIG.regPatronal||''],
+      ['Razón social', CONFIG.empresaNombre||'', 'RFC', CONFIG.rfc||'', 'Registro patronal', hcRegPatronal(rep.emp)],
       ['Domicilio', CONFIG.empresaLugar||''],
       ['DATOS DEL TRABAJADOR'],
       ['Nombre', rep.nombre, 'CURP', rep.emp.curp||'', 'RFC', rep.emp.rfc||'', 'NSS', rep.emp.nss||''],
