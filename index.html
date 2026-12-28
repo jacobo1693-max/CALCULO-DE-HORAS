@@ -1738,17 +1738,22 @@ async function cloudPushEmployeesDelta(mergedEmp, cloudEmp){
   });
   if(toPush.length) await cloudPushEmployees(toPush);
 }
+function conTimeout(p, ms, que){
+  return Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error('se tardó demasiado en: '+que)), ms))]);
+}
+function paso(txt){ try{ setCloudStatus(txt, true); }catch(e){} }
 window._syncErrors = [];
 function syncErr(que, e){
   console.error(que, e);
   window._syncErrors.push(`${que}: ${(e && (e.code || e.message)) || e}`);
 }
 async function cloudMergeOnConnect(diasPunches){
+  paso('Sincronizando: ajustes generales…');
   // Ajustes generales (config, turnos, códigos...): si la nube ya tiene algo, se toma esa versión;
   // si no, se sube la local. Cada clave se protege por separado: si una falla, las demás igual se procesan.
   for(const key of CLOUD_BLOB_KEYS){
     try{
-      const doc = await fbDb.collection('bm160sync').doc(key).get();
+      const doc = await conTimeout(fbDb.collection('bm160sync').doc(key).get(), 30000, 'leer ajustes '+key);
       if(doc.exists){
         localStorage.setItem(LS_PREFIX+key, doc.data().value);
       } else {
@@ -1764,7 +1769,8 @@ async function cloudMergeOnConnect(diasPunches){
   try{
     const localEmpRaw = localStorage.getItem(LS_PREFIX+'bm160-employees');
     const localEmp = localEmpRaw ? JSON.parse(localEmpRaw) : [];
-    const cloudEmp = await cloudPullEmployees();
+    paso('Sincronizando: bajando empleados…');
+    const cloudEmp = await conTimeout(cloudPullEmployees(), 60000, 'bajar empleados');
     const mergedEmp = mergeEmployeeLists(localEmp, cloudEmp);
     localStorage.setItem(LS_PREFIX+'bm160-employees', JSON.stringify(mergedEmp));
     try{ await cloudPushEmployeesDelta(mergedEmp, cloudEmp); }
@@ -1776,7 +1782,8 @@ async function cloudMergeOnConnect(diasPunches){
     const localPunchRaw = localStorage.getItem(LS_PREFIX+'bm160-punches');
     const localPunch = localPunchRaw ? JSON.parse(localPunchRaw) : [];
     const desde = syncDesdeISO(diasPunches);
-    const cloudPunch = await cloudPullPunches(diasPunches);
+    paso('Sincronizando: bajando checadas…');
+    const cloudPunch = await conTimeout(cloudPullPunches(diasPunches), 90000, 'bajar checadas');
     const mergedPunch = mergePunchLists(localPunch, cloudPunch);
     localStorage.setItem(LS_PREFIX+'bm160-punches', JSON.stringify(mergedPunch));
     const cloudKeys = new Set(cloudPunch.map(p=>`${p.id}|${p.ts}`));
@@ -1793,20 +1800,27 @@ async function fbSignIn(cfg){
 }
 async function connectFirebase(cfg, isNewConnection){
   try{
-    await ensureFirebaseSDK();
+    paso('Conectando: cargando Firebase…');
+    await conTimeout(ensureFirebaseSDK(), 30000, 'cargar Firebase (revisa tu internet)');
     if(firebase.apps && firebase.apps.length){ await firebase.app().delete(); }
     firebase.initializeApp(cfg);
     fbDb = firebase.firestore();
-    await fbSignIn(cfg);
+    paso('Conectando: iniciando sesión'+(cfg.adminEmail?' como '+cfg.adminEmail:' (anónima)')+'…');
+    await conTimeout(fbSignIn(cfg), 30000, 'iniciar sesión');
     CLOUD_ENABLED = true;
     localStorage.setItem(LS_PREFIX+'firebaseConfig', JSON.stringify(cfg));
+    window._syncErrors = [];
     await cloudMergeOnConnect();
+    if(window._syncErrors.length){
+      setCloudStatus('Conectado, pero con errores al sincronizar: '+window._syncErrors.join(' | '), false);
+      return true;
+    }
     if(isNewConnection) toast('Conectado — se combinaron tus datos de este navegador con los de la nube, sin borrar nada de ningún lado.');
     setCloudStatus('Conectado. Los cambios que hagas aquí se suben solos. Usa "Sincronizar ahora" para traer cambios hechos en otros dispositivos.', true);
     return true;
   }catch(e){
     console.error(e);
-    setCloudStatus('No se pudo conectar. Revisa que las claves sean correctas y que hayas activado Firestore y el inicio de sesión anónimo en tu proyecto.', false);
+    setCloudStatus('No se pudo conectar ('+((e && (e.code||e.message))||e)+'). Revisa las claves, el correo y la contraseña del administrador, y que estén activados Firestore y el inicio de sesión.', false);
     return false;
   }
 }
@@ -1826,11 +1840,12 @@ async function enableCloudWriteOnly(){
     fbDb = firebase.firestore();
     await fbSignIn(cfg);
     CLOUD_ENABLED = true;
-    setCloudStatus('Conectado. Los cambios que hagas aquí se suben solos. Usa "Sincronizar ahora" para traer cambios hechos en otros dispositivos.', true);
+    const cu = firebase.auth().currentUser;
+    setCloudStatus('Conectado como '+(cu && cu.email ? 'administrador ('+cu.email+')' : 'ANÓNIMO')+'. Los cambios que hagas aquí se suben solos. Usa "Sincronizar ahora" para traer cambios hechos en otros dispositivos.', true);
   }catch(e){
     console.error(e);
     CLOUD_ENABLED = false;
-    setCloudStatus('No se pudo conectar a la nube en este momento — se está usando solo la información guardada en este navegador.', false);
+    setCloudStatus('No se pudo conectar a la nube ('+((e && (e.code||e.message))||e)+') — se está usando solo la información guardada en este navegador.', false);
   }
 }
 async function syncNowButton(diasPunches){
