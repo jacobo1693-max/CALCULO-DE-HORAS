@@ -1738,6 +1738,11 @@ async function cloudPushEmployeesDelta(mergedEmp, cloudEmp){
   });
   if(toPush.length) await cloudPushEmployees(toPush);
 }
+window._syncErrors = [];
+function syncErr(que, e){
+  console.error(que, e);
+  window._syncErrors.push(`${que}: ${(e && (e.code || e.message)) || e}`);
+}
 async function cloudMergeOnConnect(diasPunches){
   // Ajustes generales (config, turnos, códigos...): si la nube ya tiene algo, se toma esa versión;
   // si no, se sube la local. Cada clave se protege por separado: si una falla, las demás igual se procesan.
@@ -1750,7 +1755,7 @@ async function cloudMergeOnConnect(diasPunches){
         const raw = localStorage.getItem(LS_PREFIX+key);
         if(raw!=null) await fbDb.collection('bm160sync').doc(key).set({ value: raw, updatedAt: Date.now() });
       }
-    }catch(e){ console.error('Error sincronizando', key, e); }
+    }catch(e){ syncErr('Ajustes '+key, e); }
   }
 
   // Empleados: SIEMPRE se combinan por número de empleado, nunca se sobrescriben sin combinar.
@@ -1763,8 +1768,8 @@ async function cloudMergeOnConnect(diasPunches){
     const mergedEmp = mergeEmployeeLists(localEmp, cloudEmp);
     localStorage.setItem(LS_PREFIX+'bm160-employees', JSON.stringify(mergedEmp));
     try{ await cloudPushEmployeesDelta(mergedEmp, cloudEmp); }
-    catch(e){ console.error('Error subiendo empleados a la nube (los datos locales están a salvo):', e); }
-  }catch(e){ console.error('Error combinando empleados (se conservan los datos locales sin cambios):', e); }
+    catch(e){ syncErr('Subir empleados', e); }
+  }catch(e){ syncErr('Bajar empleados', e); }
 
   // Checadas: se juntan todas, sin duplicar, protegido de la misma forma.
   try{
@@ -1778,9 +1783,9 @@ async function cloudMergeOnConnect(diasPunches){
     const faltantes = mergedPunch.filter(p=>p.fecha>=desde && !cloudKeys.has(`${p.id}|${p.ts}`));
     if(faltantes.length){
       try{ await cloudPushPunches(faltantes); }
-      catch(e){ console.error('Error subiendo checadas a la nube (los datos locales están a salvo):', e); }
+      catch(e){ syncErr('Subir checadas', e); }
     }
-  }catch(e){ console.error('Error combinando checadas (se conservan los datos locales sin cambios):', e); }
+  }catch(e){ syncErr('Bajar checadas', e); }
 }
 async function fbSignIn(cfg){
   if(cfg && cfg.adminEmail && cfg.adminPass) await firebase.auth().signInWithEmailAndPassword(cfg.adminEmail, cfg.adminPass);
@@ -1832,9 +1837,16 @@ async function syncNowButton(diasPunches){
   if(!CLOUD_ENABLED || !fbDb){ toast('Primero conecta la nube en "Sincronización en la nube".'); return; }
   setCloudStatus('Sincronizando… esto puede tardar unos segundos si hay muchas checadas.', true);
   toast('Sincronizando con la nube, espera un momento…');
+  window._syncErrors = [];
   await cloudMergeOnConnect(diasPunches);
   await loadLocalIntoMemory();
-  setCloudStatus('Conectado. Los cambios que hagas aquí se suben solos. Usa "Sincronizar ahora" para traer cambios hechos en otros dispositivos.', true);
+  const quien = (firebase.auth().currentUser && firebase.auth().currentUser.email) ? 'administrador ('+firebase.auth().currentUser.email+')' : 'ANÓNIMO (sin correo de administrador)';
+  if(window._syncErrors.length){
+    setCloudStatus('Conectado como '+quien+'. Hubo errores al sincronizar: '+window._syncErrors.join(' | '), false);
+    toast('La sincronización tuvo errores: '+window._syncErrors[0]);
+    return;
+  }
+  setCloudStatus('Conectado como '+quien+'. Última sincronización: '+new Date().toLocaleTimeString('es-MX')+'.', true);
   toast('Sincronización terminada.');
 }
 
