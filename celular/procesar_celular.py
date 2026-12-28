@@ -29,8 +29,13 @@ carpeta). Déjalo corriendo en una computadora que esté prendida en horario de 
 import json
 import time
 import math
+import base64
+import hashlib
 from datetime import datetime, timezone
 
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, padding
+from cryptography.hazmat.primitives.serialization import load_der_public_key
 import firebase_admin
 from firebase_admin import credentials, firestore
 
@@ -57,6 +62,73 @@ def distancia_m(lat1, lon1, lat2, lon2):
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
+
+
+def _b64u(t):
+    t = str(t)
+    return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
+
+
+def verificar_bio(bio, d, usados):
+    """Verifica la firma WebAuthn (huella/rostro del celular). Devuelve None si está bien, o el motivo."""
+    try:
+        if d.get("cid") != bio.get("cid"):
+            return "Huella/rostro de otro celular (no coincide con el registrado)"
+        ad, cdj, sig = _b64u(d["ad"]), _b64u(d["cdj"]), _b64u(d["sig"])
+        if hashlib.sha256(str(bio.get("rp", "")).encode()).digest() != ad[:32]:
+            return "Firma de huella inválida (dominio distinto)"
+        flags = ad[32]
+        if not (flags & 0x01 and flags & 0x04):
+            return "No se verificó la huella o rostro"
+        c = json.loads(cdj.decode("utf-8"))
+        if c.get("type") != "webauthn.get":
+            return "Firma de huella inválida (tipo)"
+        ch = c.get("challenge")
+        if not ch or ch in usados:
+            return "Firma de huella repetida"
+        signed = ad + hashlib.sha256(cdj).digest()
+        key = load_der_public_key(_b64u(bio["pub"]))
+        alg = int(bio.get("alg", -7))
+        if alg == -7:
+            key.verify(sig, signed, ec.ECDSA(hashes.SHA256()))
+        elif alg == -257:
+            key.verify(sig, signed, padding.PKCS1v15(), hashes.SHA256())
+        else:
+            return "Algoritmo de huella no soportado"
+        usados.add(ch)
+        return None
+    except Exception:
+        return "Firma de huella inválida"
+
+
+def procesar_registros(db, empleados):
+    """Registros de huella/rostro nuevos: quedan PENDIENTES hasta que el administrador los apruebe en la app."""
+    regs = list(db.collection("bm160sync_bioreg").stream())
+    for doc in regs:
+        d = doc.to_dict() or {}
+        id_ = str(d.get("id", "")).strip()
+        motivo = None
+        if not id_ or not d.get("cid") or not d.get("pub"):
+            motivo = "Registro de huella incompleto"
+        elif empleados and id_ not in empleados:
+            motivo = "Registro de huella: número de empleado no existe"
+        elif empleados and empleados[id_].get("activo") is False:
+            motivo = "Registro de huella: empleado dado de baja"
+        else:
+            ya = db.collection("bm160sync_biometria").document(id_).get()
+            if ya.exists and (ya.to_dict() or {}).get("estado") == "aprobada":
+                motivo = "Registro de huella: ya tiene una aprobada (quítala en la app para registrar otra)"
+        if motivo is None:
+            db.collection("bm160sync_biometria").document(id_).set({
+                "id": id_, "cid": d["cid"], "pub": d["pub"], "alg": d.get("alg", -7), "rp": d.get("rp", ""),
+                "foto": d.get("foto", ""), "estado": "pendiente", "creado": d.get("creado"),
+            })
+            db.collection("bm160sync_public").document("bio").set({"pend": firestore.ArrayUnion([id_])}, merge=True)
+            log(f"REGISTRO DE HUELLA pendiente de aprobar: {id_}")
+        else:
+            db.collection("bm160sync_rechazadas").add({"id": id_, "motivo": motivo, "creado": d.get("creado"), "revisado": firestore.SERVER_TIMESTAMP})
+            log(f"RECHAZADO registro de huella {id_}: {motivo}")
+        doc.reference.delete()
 
 
 def cargar_zonas(db):
@@ -93,7 +165,9 @@ def publicar_nombres(db, empleados):
     log(f"Lista pública de empleados actualizada ({len(nombres)}).")
 
 
-def procesar(db, empleados, zonas, ultimas):
+def procesar(db, empleados, zonas, ultimas, usados=None):
+    if usados is None:
+        usados = set()
     pendientes = list(db.collection("bm160sync_mobile").stream())
     if not pendientes:
         return 0
@@ -112,6 +186,13 @@ def procesar(db, empleados, zonas, ultimas):
         elif empleados and empleados[id_].get("activo") is False:
             motivo = "Empleado dado de baja"
         else:
+            bdoc = db.collection("bm160sync_biometria").document(id_).get()
+            bio = bdoc.to_dict() if bdoc.exists else None
+            if not bio or bio.get("estado") != "aprobada":
+                motivo = "Sin huella/rostro aprobado"
+            else:
+                motivo = verificar_bio(bio, d, usados)
+        if motivo is None:
             lat, lng = d.get("lat"), d.get("lng")
             if zonas:
                 try:
@@ -167,6 +248,7 @@ def main():
     empleados, t_emp = {}, 0
     zonas, t_zon = None, 0
     ultimas = {}
+    usados = set()
     log("Procesador de checadas por celular iniciado. Ctrl+C para detener.")
     while True:
         try:
@@ -178,7 +260,8 @@ def main():
             if ahora - t_zon > REFRESCAR_ZONAS_MIN * 60:
                 zonas = cargar_zonas(db)
                 t_zon = ahora
-            n = procesar(db, empleados, zonas, ultimas)
+            procesar_registros(db, empleados)
+            n = procesar(db, empleados, zonas, ultimas, usados)
             if n:
                 log(f"{n} checada(s) nueva(s) por celular.")
         except Exception as e:

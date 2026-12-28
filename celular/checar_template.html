@@ -46,6 +46,7 @@
       <button id="btnEntrada" class="tipo ent">⬇️ ENTRADA</button>
       <button id="btnSalida" class="tipo sal">⬆️ SALIDA</button>
     </div>
+    <button class="sec" id="btnRegBio">🔐 Registrar mi huella o rostro (solo la primera vez)</button>
     <div class="msg" id="estado"></div>
   </div>
 
@@ -80,6 +81,9 @@ const MAX_PRECISION_M = 150; // si el GPS es más impreciso que esto, se pide in
 const $ = id => document.getElementById(id);
 let tipoActual = 'Entrada';
 function setBtns(d){ $('btnEntrada').disabled = d; $('btnSalida').disabled = d; }
+const b64u = buf => { let t=''; new Uint8Array(buf).forEach(b=>t+=String.fromCharCode(b)); return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
+const unb64u = t => { t=t.replace(/-/g,'+').replace(/_/g,'/'); while(t.length%4) t+='='; const bin=atob(t); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u.buffer; };
+let bioDoc = { bio:{}, pend:[] }, modo = 'checar', bioReg = null, bioAssert = null;
 let db = null, stream = null, posActual = null, zonaActual = null, distActual = null, nombresPublicos = null;
 
 function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
@@ -106,6 +110,10 @@ async function iniciar(){
     const d = await db.collection('bm160sync_public').doc('empleados').get();
     if(d.exists) nombresPublicos = d.data().nombres || null;
   }catch(e){}
+  try{
+    const b = await db.collection('bm160sync_public').doc('bio').get();
+    if(b.exists){ const x = b.data(); bioDoc = { bio: x.bio || {}, pend: x.pend || [] }; }
+  }catch(e){}
   actualizaSaludo();
 }
 function actualizaSaludo(){
@@ -131,6 +139,12 @@ async function iniciarChecada(tipo){
   const ultima = +lsGet('chk_ultima') || 0;
   const falta = Math.ceil((ultima + ESPERA_SEG*1000 - Date.now())/1000);
   if(falta > 0){ setMsg($('estado'), 'Ya checaste hace un momento. Espera ' + falta + ' s.', 'warn'); return; }
+  const cid = (bioDoc.bio || {})[id];
+  if(!cid){
+    if((bioDoc.pend || []).includes(id)) setMsg($('estado'), 'Tu huella o rostro está pendiente de aprobación por administración. Aún no puedes checar.', 'warn');
+    else setMsg($('estado'), 'Primero registra tu huella o rostro con el botón de abajo (solo la primera vez).', 'warn');
+    return;
+  }
   setBtns(true);
   setMsg($('estado'), 'Buscando tu ubicación… (acepta el permiso de ubicación)', '');
   try{
@@ -157,14 +171,56 @@ async function iniciarChecada(tipo){
     }
     zonaActual = mejor.z.nombre; distActual = Math.round(mejor.d);
   }
+  setMsg($('estado'), 'Confirma con tu huella o rostro…', '');
+  try{
+    const r = await navigator.credentials.get({ publicKey:{
+      challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
+      allowCredentials:[{ type:'public-key', id: unb64u(cid) }], userVerification:'required', timeout:60000 } });
+    bioAssert = { cid, ad:b64u(r.response.authenticatorData), cdj:b64u(r.response.clientDataJSON), sig:b64u(r.response.signature) };
+  }catch(e){
+    setBtns(false);
+    setMsg($('estado'), 'No se pudo confirmar tu huella o rostro. Intenta de nuevo con el mismo celular donde te registraste.', 'bad');
+    return;
+  }
   setMsg($('estado'), '', '');
+  modo = 'checar';
   abrirCamara();
 }
+
+async function registrarBio(){
+  const id = $('numEmp').value.trim();
+  if(!id){ setMsg($('estado'), 'Escribe tu número de empleado.', 'bad'); return; }
+  if(nombresPublicos && !nombresPublicos[id]){ setMsg($('estado'), 'Ese número de empleado no existe. Revísalo.', 'bad'); return; }
+  if((bioDoc.bio || {})[id]){ setMsg($('estado'), 'Ya tienes tu huella o rostro registrado. Si cambiaste de celular, pide a administración que lo quite para registrarlo de nuevo.', 'warn'); return; }
+  if((bioDoc.pend || []).includes(id)){ setMsg($('estado'), 'Tu registro ya está enviado y pendiente de aprobación.', 'warn'); return; }
+  if(!window.PublicKeyCredential || !navigator.credentials){ setMsg($('estado'), 'Este celular o navegador no permite huella/rostro en la página.', 'bad'); return; }
+  setBtns(true);
+  setMsg($('estado'), 'Registra tu huella o rostro cuando el celular te lo pida…', '');
+  try{
+    const cred = await navigator.credentials.create({ publicKey:{
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp:{ name: EMPRESA || 'Checador', id: location.hostname },
+      user:{ id: new TextEncoder().encode('emp' + id), name: id, displayName: 'Empleado ' + id },
+      pubKeyCredParams:[{ type:'public-key', alg:-7 },{ type:'public-key', alg:-257 }],
+      authenticatorSelection:{ authenticatorAttachment:'platform', userVerification:'required', residentKey:'preferred' },
+      attestation:'none', timeout:60000 } });
+    if(!cred.response.getPublicKey) throw new Error('sin getPublicKey');
+    bioReg = { cid:b64u(cred.rawId), pub:b64u(cred.response.getPublicKey()), alg: cred.response.getPublicKeyAlgorithm() };
+  }catch(e){
+    setBtns(false);
+    setMsg($('estado'), 'No se pudo registrar. Activa el bloqueo del celular con huella o rostro e intenta de nuevo.', 'bad');
+    return;
+  }
+  setMsg($('estado'), '', '');
+  modo = 'registro';
+  abrirCamara();
+}
+$('btnRegBio').addEventListener('click', registrarBio);
 $('btnEntrada').addEventListener('click', ()=>iniciarChecada('Entrada'));
 $('btnSalida').addEventListener('click', ()=>iniciarChecada('Salida'));
 
 async function abrirCamara(){
-  $('tipoEtiqueta').textContent = 'Vas a registrar: ' + tipoActual.toUpperCase();
+  $('tipoEtiqueta').textContent = modo==='registro' ? 'Foto para tu registro de huella o rostro (administración lo revisará)' : 'Vas a registrar: ' + tipoActual.toUpperCase();
   $('pasoId').classList.add('hidden'); $('pasoFoto').classList.remove('hidden');
   $('preview').classList.add('hidden'); $('video').classList.remove('hidden');
   setMsg($('estadoFoto'), '', '');
@@ -179,7 +235,7 @@ function cerrarCamara(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); st
 function volver(){
   cerrarCamara();
   $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.add('hidden'); $('pasoId').classList.remove('hidden');
-  setBtns(false);
+  setBtns(false); modo = 'checar';
 }
 $('btnCancelar').addEventListener('click', volver);
 $('btnOtra').addEventListener('click', ()=>{ setMsg($('estado'), '', ''); volver(); });
@@ -196,17 +252,20 @@ $('btnFoto').addEventListener('click', async ()=>{
   cerrarCamara();
   setMsg($('estadoFoto'), 'Enviando…', '');
   const id = $('numEmp').value.trim();
-  const { latitude:lat, longitude:lng, accuracy:acc } = posActual.coords;
+  const { latitude:lat, longitude:lng, accuracy:acc } = (posActual && posActual.coords) || { latitude:0, longitude:0, accuracy:0 };
   try{
-    const envio = db.collection('bm160sync_mobile').add({
-      id, lat, lng, acc: Math.round(acc), zona: zonaActual || '', dist: distActual==null ? -1 : distActual,
-      tipo: tipoActual, foto, creado: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    const envio = (modo==='registro')
+      ? db.collection('bm160sync_bioreg').add({ id, cid:bioReg.cid, pub:bioReg.pub, alg:bioReg.alg, rp:location.hostname, foto, creado: firebase.firestore.FieldValue.serverTimestamp() })
+      : db.collection('bm160sync_mobile').add({
+          id, lat, lng, acc: Math.round(acc), zona: zonaActual || '', dist: distActual==null ? -1 : distActual,
+          tipo: tipoActual, foto, cid:bioAssert.cid, ad:bioAssert.ad, cdj:bioAssert.cdj, sig:bioAssert.sig,
+          creado: firebase.firestore.FieldValue.serverTimestamp() });
     await Promise.race([ envio, new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')), 20000)) ]);
-    lsSet('chk_id', id); lsSet('chk_ultima', String(Date.now()));
+    lsSet('chk_id', id); if(modo!=='registro') lsSet('chk_ultima', String(Date.now()));
     const hora = new Date().toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit' });
     $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.remove('hidden');
     $('listoIcono').textContent = '✅';
+    if(modo==='registro'){ $('listoTexto').textContent = 'Registro enviado. Cuando administración lo apruebe ya podrás checar.'; (bioDoc.pend = bioDoc.pend || []).push(id); } else
     $('listoTexto').textContent = tipoActual + ' enviada a las ' + hora + (nombresPublicos && nombresPublicos[id] ? ', ' + nombresPublicos[id] : '') + '.';
   }catch(e){
     $('btnFoto').disabled = false;
