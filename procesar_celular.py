@@ -121,7 +121,7 @@ def procesar_registros(db, empleados):
         if motivo is None:
             db.collection("bm160sync_biometria").document(id_).set({
                 "id": id_, "cid": d["cid"], "pub": d["pub"], "alg": d.get("alg", -7), "rp": d.get("rp", ""),
-                "foto": d.get("foto", ""), "estado": "pendiente", "creado": d.get("creado"),
+                "foto": d.get("foto", ""), "dev": d.get("dev", ""), "mod": d.get("mod", ""), "estado": "pendiente", "creado": d.get("creado"),
             })
             db.collection("bm160sync_public").document("bio").set({"pend": firestore.ArrayUnion([id_])}, merge=True)
             log(f"REGISTRO DE HUELLA pendiente de aprobar: {id_}")
@@ -227,6 +227,8 @@ def procesar(db, empleados, zonas, ultimas, usados=None):
                 "lat": d.get("lat"),
                 "lng": d.get("lng"),
                 "foto": True,
+                "dev": d.get("dev", ""),
+                "mod": d.get("mod", ""),
                 "tipo": d.get("tipo") if d.get("tipo") in ("Entrada", "Salida") else "",
             })
             if d.get("foto"):

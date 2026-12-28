@@ -24,7 +24,7 @@ service cloud.firestore {
     // Registro de huella/rostro: solo se puede CREAR. El administrador lo aprueba desde la app.
     match /bm160sync_bioreg/{doc} {
       allow create: if request.auth != null
-        && request.resource.data.keys().hasOnly(['id','cid','pub','alg','rp','foto','creado'])
+        && request.resource.data.keys().hasOnly(['id','cid','pub','alg','rp','dev','mod','foto','creado'])
         && request.resource.data.keys().hasAll(['id','cid','pub','alg','rp','foto','creado'])
         && request.resource.data.creado == request.time
         && request.resource.data.id is string && request.resource.data.id.size() < 12
@@ -36,7 +36,7 @@ service cloud.firestore {
     // Lo que manda el celular: solo se puede CREAR, nunca leer ni modificar.
     match /bm160sync_mobile/{doc} {
       allow create: if request.auth != null
-        && request.resource.data.keys().hasOnly(['id','lat','lng','acc','zona','dist','foto','tipo','cid','ad','cdj','sig','creado'])
+        && request.resource.data.keys().hasOnly(['id','lat','lng','acc','zona','dist','foto','tipo','dev','mod','cid','ad','cdj','sig','creado'])
         && request.resource.data.keys().hasAll(['id','foto','tipo','cid','ad','cdj','sig','creado'])
         && request.resource.data.creado == request.time
         && request.resource.data.id is string && request.resource.data.id.size() < 12

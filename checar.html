@@ -83,6 +83,8 @@ let tipoActual = 'Entrada';
 function setBtns(d){ $('btnEntrada').disabled = d; $('btnSalida').disabled = d; }
 const b64u = buf => { let t=''; new Uint8Array(buf).forEach(b=>t+=String.fromCharCode(b)); return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
 const unb64u = t => { t=t.replace(/-/g,'+').replace(/_/g,'/'); while(t.length%4) t+='='; const bin=atob(t); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u.buffer; };
+function devId(){ let d = lsGet('chk_dev'); if(!d){ d = b64u(crypto.getRandomValues(new Uint8Array(9))); lsSet('chk_dev', d); } return d; }
+function modelo(){ const u = navigator.userAgent || ''; const m = u.match(/\(([^)]*)\)/); return (m ? m[1] : u).slice(0, 70); }
 let bioDoc = { bio:{}, pend:[] }, modo = 'checar', bioReg = null, bioAssert = null;
 let db = null, stream = null, posActual = null, zonaActual = null, distActual = null, nombresPublicos = null;
 
@@ -255,10 +257,10 @@ $('btnFoto').addEventListener('click', async ()=>{
   const { latitude:lat, longitude:lng, accuracy:acc } = (posActual && posActual.coords) || { latitude:0, longitude:0, accuracy:0 };
   try{
     const envio = (modo==='registro')
-      ? db.collection('bm160sync_bioreg').add({ id, cid:bioReg.cid, pub:bioReg.pub, alg:bioReg.alg, rp:location.hostname, foto, creado: firebase.firestore.FieldValue.serverTimestamp() })
+      ? db.collection('bm160sync_bioreg').add({ id, cid:bioReg.cid, pub:bioReg.pub, alg:bioReg.alg, rp:location.hostname, dev:devId(), mod:modelo(), foto, creado: firebase.firestore.FieldValue.serverTimestamp() })
       : db.collection('bm160sync_mobile').add({
           id, lat, lng, acc: Math.round(acc), zona: zonaActual || '', dist: distActual==null ? -1 : distActual,
-          tipo: tipoActual, foto, cid:bioAssert.cid, ad:bioAssert.ad, cdj:bioAssert.cdj, sig:bioAssert.sig,
+          tipo: tipoActual, foto, dev:devId(), mod:modelo(), cid:bioAssert.cid, ad:bioAssert.ad, cdj:bioAssert.cdj, sig:bioAssert.sig,
           creado: firebase.firestore.FieldValue.serverTimestamp() });
     await Promise.race([ envio, new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')), 20000)) ]);
     lsSet('chk_id', id); if(modo!=='registro') lsSet('chk_ultima', String(Date.now()));
