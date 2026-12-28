@@ -18,6 +18,10 @@
   label{ display:block; font-size:13px; font-weight:600; color:var(--soft); margin-bottom:6px; }
   input[type=text], input[type=tel], input[type=number]{ width:100%; font-size:22px; padding:12px 14px; border-radius:12px; border:1.5px solid var(--line); background:transparent; color:var(--ink); }
   button{ width:100%; font-size:18px; font-weight:700; padding:16px; border:0; border-radius:14px; background:var(--brand); color:#fff; margin-top:12px; }
+  .tipos{ display:flex; gap:10px; margin-top:6px; }
+  .tipos button{ margin-top:6px; font-size:19px; padding:20px 8px; }
+  button.ent{ background:var(--ok); }
+  button.sal{ background:#b54708; }
   button.sec{ background:transparent; color:var(--brand); border:1.5px solid var(--brand); font-size:15px; padding:12px; }
   button:disabled{ opacity:.5; }
   .msg{ font-size:15px; line-height:1.4; margin-top:12px; }
@@ -38,12 +42,15 @@
     <label for="numEmp">Tu número de empleado</label>
     <input type="tel" id="numEmp" inputmode="numeric" autocomplete="off" placeholder="Ej. 210">
     <div class="msg" id="saludo"></div>
-    <button id="btnChecar">Checar</button>
+    <div class="tipos">
+      <button id="btnEntrada" class="tipo ent">⬇️ ENTRADA</button>
+      <button id="btnSalida" class="tipo sal">⬆️ SALIDA</button>
+    </div>
     <div class="msg" id="estado"></div>
   </div>
 
   <div class="card hidden" id="pasoFoto">
-    <label>Tómate una selfie para confirmar que eres tú</label>
+    <label>Tómate una selfie para confirmar que eres tú</label><div class="msg" id="tipoEtiqueta" style="margin:0 0 8px; font-weight:700;"></div>
     <video id="video" autoplay playsinline muted></video>
     <canvas id="preview" class="preview hidden"></canvas>
     <button id="btnFoto">Tomar foto y registrar</button>
@@ -71,6 +78,8 @@ const ESPERA_SEG = 60;       // minutos mínimos entre una checada y otra desde 
 const MAX_PRECISION_M = 150; // si el GPS es más impreciso que esto, se pide intentar de nuevo
 
 const $ = id => document.getElementById(id);
+let tipoActual = 'Entrada';
+function setBtns(d){ $('btnEntrada').disabled = d; $('btnSalida').disabled = d; }
 let db = null, stream = null, posActual = null, zonaActual = null, distActual = null, nombresPublicos = null;
 
 function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
@@ -87,7 +96,7 @@ function setMsg(el, txt, cls){ el.className = 'msg ' + (cls||''); el.textContent
 async function iniciar(){
   if(EMPRESA) $('empresa').textContent = EMPRESA;
   const nId = lsGet('chk_id'); if(nId) $('numEmp').value = nId;
-  if(!FIREBASE_CONFIG){ setMsg($('estado'), 'Esta página aún no está configurada. Pide a administración que la genere desde el programa de asistencia.', 'bad'); $('btnChecar').disabled = true; return; }
+  if(!FIREBASE_CONFIG){ setMsg($('estado'), 'Esta página aún no está configurada. Pide a administración que la genere desde el programa de asistencia.', 'bad'); setBtns(true); return; }
   try{
     firebase.initializeApp(FIREBASE_CONFIG);
     await firebase.auth().signInAnonymously();
@@ -114,25 +123,26 @@ function obtenerUbicacion(){
   });
 }
 
-$('btnChecar').addEventListener('click', async ()=>{
+async function iniciarChecada(tipo){
+  tipoActual = tipo;
   const id = $('numEmp').value.trim();
   if(!id){ setMsg($('estado'), 'Escribe tu número de empleado.', 'bad'); return; }
   if(nombresPublicos && !nombresPublicos[id]){ setMsg($('estado'), 'Ese número de empleado no existe. Revísalo.', 'bad'); return; }
   const ultima = +lsGet('chk_ultima') || 0;
   const falta = Math.ceil((ultima + ESPERA_SEG*1000 - Date.now())/1000);
   if(falta > 0){ setMsg($('estado'), 'Ya checaste hace un momento. Espera ' + falta + ' s.', 'warn'); return; }
-  $('btnChecar').disabled = true;
+  setBtns(true);
   setMsg($('estado'), 'Buscando tu ubicación… (acepta el permiso de ubicación)', '');
   try{
     posActual = await obtenerUbicacion();
   }catch(e){
-    $('btnChecar').disabled = false;
+    setBtns(false);
     setMsg($('estado'), 'No pude obtener tu ubicación. Activa el GPS y permite la ubicación para esta página, e intenta de nuevo.', 'bad');
     return;
   }
   const { latitude:lat, longitude:lng, accuracy:acc } = posActual.coords;
   if(acc > MAX_PRECISION_M){
-    $('btnChecar').disabled = false;
+    setBtns(false);
     setMsg($('estado'), 'Tu GPS no es suficientemente preciso (±' + Math.round(acc) + ' m). Sal a un lugar abierto y vuelve a intentar.', 'warn');
     return;
   }
@@ -141,7 +151,7 @@ $('btnChecar').addEventListener('click', async ()=>{
     let mejor = null;
     ZONAS.forEach(z=>{ const d = distM(lat,lng,z.lat,z.lng); if(!mejor || d < mejor.d) mejor = { z, d }; });
     if(mejor.d > mejor.z.radio){
-      $('btnChecar').disabled = false;
+      setBtns(false);
       setMsg($('estado'), 'Estás a ' + Math.round(mejor.d) + ' m de ' + mejor.z.nombre + '. Debes estar a menos de ' + mejor.z.radio + ' m para checar.', 'bad');
       return;
     }
@@ -149,9 +159,12 @@ $('btnChecar').addEventListener('click', async ()=>{
   }
   setMsg($('estado'), '', '');
   abrirCamara();
-});
+}
+$('btnEntrada').addEventListener('click', ()=>iniciarChecada('Entrada'));
+$('btnSalida').addEventListener('click', ()=>iniciarChecada('Salida'));
 
 async function abrirCamara(){
+  $('tipoEtiqueta').textContent = 'Vas a registrar: ' + tipoActual.toUpperCase();
   $('pasoId').classList.add('hidden'); $('pasoFoto').classList.remove('hidden');
   $('preview').classList.add('hidden'); $('video').classList.remove('hidden');
   setMsg($('estadoFoto'), '', '');
@@ -166,7 +179,7 @@ function cerrarCamara(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); st
 function volver(){
   cerrarCamara();
   $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.add('hidden'); $('pasoId').classList.remove('hidden');
-  $('btnChecar').disabled = false;
+  setBtns(false);
 }
 $('btnCancelar').addEventListener('click', volver);
 $('btnOtra').addEventListener('click', ()=>{ setMsg($('estado'), '', ''); volver(); });
@@ -187,14 +200,14 @@ $('btnFoto').addEventListener('click', async ()=>{
   try{
     const envio = db.collection('bm160sync_mobile').add({
       id, lat, lng, acc: Math.round(acc), zona: zonaActual || '', dist: distActual==null ? -1 : distActual,
-      foto, creado: firebase.firestore.FieldValue.serverTimestamp()
+      tipo: tipoActual, foto, creado: firebase.firestore.FieldValue.serverTimestamp()
     });
     await Promise.race([ envio, new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')), 20000)) ]);
     lsSet('chk_id', id); lsSet('chk_ultima', String(Date.now()));
     const hora = new Date().toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit' });
     $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.remove('hidden');
     $('listoIcono').textContent = '✅';
-    $('listoTexto').textContent = 'Checada enviada a las ' + hora + (nombresPublicos && nombresPublicos[id] ? ', ' + nombresPublicos[id] : '') + '.';
+    $('listoTexto').textContent = tipoActual + ' enviada a las ' + hora + (nombresPublicos && nombresPublicos[id] ? ', ' + nombresPublicos[id] : '') + '.';
   }catch(e){
     $('btnFoto').disabled = false;
     setMsg($('estadoFoto'), 'No se pudo enviar. Revisa tu internet y vuelve a empezar.', 'bad');

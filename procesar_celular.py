@@ -146,6 +146,7 @@ def procesar(db, empleados, zonas, ultimas):
                 "lat": d.get("lat"),
                 "lng": d.get("lng"),
                 "foto": True,
+                "tipo": d.get("tipo") if d.get("tipo") in ("Entrada", "Salida") else "",
             })
             if d.get("foto"):
                 db.collection("bm160sync_fotos").document(punch_id).set({"foto": d["foto"], "id": id_, "ts": ts})
