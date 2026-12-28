@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16233b">
+<title>Checar asistencia</title>
+<style>
+  :root{ --bg:#eef2f6; --card:#fff; --ink:#16233b; --soft:#5d6b82; --line:#d8e0ea; --brand:#1f3a5f; --ok:#18794e; --bad:#b42318; --warn:#b54708; }
+  @media (prefers-color-scheme: dark){ :root{ --bg:#0e1626; --card:#16233b; --ink:#eef2f8; --soft:#9fb0c9; --line:#2a3b58; --brand:#4f86d6; --ok:#4cc38a; --bad:#ff8a7a; --warn:#f5b45e; } }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; display:flex; justify-content:center; }
+  main{ width:100%; max-width:440px; padding:20px 16px calc(24px + env(safe-area-inset-bottom)); }
+  h1{ font-size:20px; margin:6px 0 2px; }
+  .sub{ color:var(--soft); font-size:14px; margin:0 0 16px; }
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
+  label{ display:block; font-size:13px; font-weight:600; color:var(--soft); margin-bottom:6px; }
+  input[type=text], input[type=tel], input[type=number]{ width:100%; font-size:22px; padding:12px 14px; border-radius:12px; border:1.5px solid var(--line); background:transparent; color:var(--ink); }
+  button{ width:100%; font-size:18px; font-weight:700; padding:16px; border:0; border-radius:14px; background:var(--brand); color:#fff; margin-top:12px; }
+  .tipos{ display:flex; gap:10px; margin-top:6px; }
+  .tipos button{ margin-top:6px; font-size:19px; padding:20px 8px; }
+  button.ent{ background:var(--ok); }
+  button.sal{ background:#b54708; }
+  button.sec{ background:transparent; color:var(--brand); border:1.5px solid var(--brand); font-size:15px; padding:12px; }
+  button:disabled{ opacity:.5; }
+  .msg{ font-size:15px; line-height:1.4; margin-top:12px; }
+  .ok{ color:var(--ok); } .bad{ color:var(--bad); } .warn{ color:var(--warn); }
+  .big{ font-size:44px; text-align:center; margin:6px 0; }
+  video, canvas.preview{ width:100%; border-radius:14px; background:#000; aspect-ratio:3/4; object-fit:cover; transform:scaleX(-1); }
+  .hidden{ display:none; }
+  .mono{ font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .small{ font-size:12px; color:var(--soft); margin-top:14px; line-height:1.45; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="empresa">Checar asistencia</h1>
+  <p class="sub">Registra tu entrada o salida desde tu celular.</p>
+
+  <div class="card" id="pasoId">
+    <label for="numEmp">Tu número de empleado</label>
+    <input type="tel" id="numEmp" inputmode="numeric" autocomplete="off" placeholder="Ej. 210">
+    <div class="msg" id="saludo"></div>
+    <div class="tipos">
+      <button id="btnEntrada" class="tipo ent">⬇️ ENTRADA</button>
+      <button id="btnSalida" class="tipo sal">⬆️ SALIDA</button>
+    </div>
+    <div class="msg" id="estado"></div>
+  </div>
+
+  <div class="card hidden" id="pasoFoto">
+    <label>Tómate una selfie para confirmar que eres tú</label><div class="msg" id="tipoEtiqueta" style="margin:0 0 8px; font-weight:700;"></div>
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="preview" class="preview hidden"></canvas>
+    <button id="btnFoto">Tomar foto y registrar</button>
+    <button class="sec" id="btnCancelar">Cancelar</button>
+    <div class="msg" id="estadoFoto"></div>
+  </div>
+
+  <div class="card hidden" id="pasoListo">
+    <div class="big" id="listoIcono">✅</div>
+    <div class="msg" id="listoTexto" style="text-align:center; font-size:18px;"></div>
+    <button class="sec" id="btnOtra">Listo</button>
+  </div>
+
+  <p class="small">Se guarda la hora, tu ubicación en el momento de checar y una foto. No se rastrea tu ubicación en otro momento. Solo puedes checar estando dentro de la zona de trabajo.</p>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const FIREBASE_CONFIG = {"apiKey":"AIzaSyBBqMqmu_pK1wqGRB7T8WgkNRwJZ9nwdFI","authDomain":"reloj-checador-bm160.firebaseapp.com","projectId":"reloj-checador-bm160","storageBucket":"reloj-checador-bm160.firebasestorage.app","messagingSenderId":"897722599026","appId":"1:897722599026:web:7d00e3e7e9b0cf7ed9a4eb"};
+const ZONAS = [{"nombre":"HAUSBAU","lat":28.466601,"lng":-106.912668,"radio":150}];
+const EMPRESA = "PETER FRIESSEN PENNER";
+const ESPERA_SEG = 60;       // minutos mínimos entre una checada y otra desde este celular (en segundos)
+const MAX_PRECISION_M = 150; // si el GPS es más impreciso que esto, se pide intentar de nuevo
+
+const $ = id => document.getElementById(id);
+let tipoActual = 'Entrada';
+function setBtns(d){ $('btnEntrada').disabled = d; $('btnSalida').disabled = d; }
+let db = null, stream = null, posActual = null, zonaActual = null, distActual = null, nombresPublicos = null;
+
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+
+function distM(lat1,lon1,lat2,lon2){
+  const R=6371000, rad=x=>x*Math.PI/180;
+  const dLat=rad(lat2-lat1), dLon=rad(lon2-lon1);
+  const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+function setMsg(el, txt, cls){ el.className = 'msg ' + (cls||''); el.textContent = txt; }
+
+async function iniciar(){
+  if(EMPRESA) $('empresa').textContent = EMPRESA;
+  const nId = lsGet('chk_id'); if(nId) $('numEmp').value = nId;
+  if(!FIREBASE_CONFIG){ setMsg($('estado'), 'Esta página aún no está configurada. Pide a administración que la genere desde el programa de asistencia.', 'bad'); setBtns(true); return; }
+  try{
+    firebase.initializeApp(FIREBASE_CONFIG);
+    await firebase.auth().signInAnonymously();
+    db = firebase.firestore();
+  }catch(e){ setMsg($('estado'), 'No hay conexión con el servidor. Revisa tu internet.', 'bad'); return; }
+  try{
+    const d = await db.collection('bm160sync_public').doc('empleados').get();
+    if(d.exists) nombresPublicos = d.data().nombres || null;
+  }catch(e){}
+  actualizaSaludo();
+}
+function actualizaSaludo(){
+  const id = $('numEmp').value.trim();
+  if(!nombresPublicos || !id){ $('saludo').textContent = ''; return; }
+  if(nombresPublicos[id]){ setMsg($('saludo'), 'Hola, ' + nombresPublicos[id] + ' 👋', 'ok'); }
+  else { setMsg($('saludo'), 'Ese número no aparece. Revísalo.', 'warn'); }
+}
+$('numEmp').addEventListener('input', actualizaSaludo);
+
+function obtenerUbicacion(){
+  return new Promise((res, rej)=>{
+    if(!navigator.geolocation) return rej(new Error('Tu navegador no permite ubicación.'));
+    navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
+  });
+}
+
+async function iniciarChecada(tipo){
+  tipoActual = tipo;
+  const id = $('numEmp').value.trim();
+  if(!id){ setMsg($('estado'), 'Escribe tu número de empleado.', 'bad'); return; }
+  if(nombresPublicos && !nombresPublicos[id]){ setMsg($('estado'), 'Ese número de empleado no existe. Revísalo.', 'bad'); return; }
+  const ultima = +lsGet('chk_ultima') || 0;
+  const falta = Math.ceil((ultima + ESPERA_SEG*1000 - Date.now())/1000);
+  if(falta > 0){ setMsg($('estado'), 'Ya checaste hace un momento. Espera ' + falta + ' s.', 'warn'); return; }
+  setBtns(true);
+  setMsg($('estado'), 'Buscando tu ubicación… (acepta el permiso de ubicación)', '');
+  try{
+    posActual = await obtenerUbicacion();
+  }catch(e){
+    setBtns(false);
+    setMsg($('estado'), 'No pude obtener tu ubicación. Activa el GPS y permite la ubicación para esta página, e intenta de nuevo.', 'bad');
+    return;
+  }
+  const { latitude:lat, longitude:lng, accuracy:acc } = posActual.coords;
+  if(acc > MAX_PRECISION_M){
+    setBtns(false);
+    setMsg($('estado'), 'Tu GPS no es suficientemente preciso (±' + Math.round(acc) + ' m). Sal a un lugar abierto y vuelve a intentar.', 'warn');
+    return;
+  }
+  zonaActual = null; distActual = null;
+  if(ZONAS.length){
+    let mejor = null;
+    ZONAS.forEach(z=>{ const d = distM(lat,lng,z.lat,z.lng); if(!mejor || d < mejor.d) mejor = { z, d }; });
+    if(mejor.d > mejor.z.radio){
+      setBtns(false);
+      setMsg($('estado'), 'Estás a ' + Math.round(mejor.d) + ' m de ' + mejor.z.nombre + '. Debes estar a menos de ' + mejor.z.radio + ' m para checar.', 'bad');
+      return;
+    }
+    zonaActual = mejor.z.nombre; distActual = Math.round(mejor.d);
+  }
+  setMsg($('estado'), '', '');
+  abrirCamara();
+}
+$('btnEntrada').addEventListener('click', ()=>iniciarChecada('Entrada'));
+$('btnSalida').addEventListener('click', ()=>iniciarChecada('Salida'));
+
+async function abrirCamara(){
+  $('tipoEtiqueta').textContent = 'Vas a registrar: ' + tipoActual.toUpperCase();
+  $('pasoId').classList.add('hidden'); $('pasoFoto').classList.remove('hidden');
+  $('preview').classList.add('hidden'); $('video').classList.remove('hidden');
+  setMsg($('estadoFoto'), '', '');
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ideal:640}, height:{ideal:480} }, audio:false });
+    $('video').srcObject = stream;
+  }catch(e){
+    setMsg($('estadoFoto'), 'No pude abrir la cámara. Permite el acceso a la cámara para esta página.', 'bad');
+  }
+}
+function cerrarCamara(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; } }
+function volver(){
+  cerrarCamara();
+  $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.add('hidden'); $('pasoId').classList.remove('hidden');
+  setBtns(false);
+}
+$('btnCancelar').addEventListener('click', volver);
+$('btnOtra').addEventListener('click', ()=>{ setMsg($('estado'), '', ''); volver(); });
+
+$('btnFoto').addEventListener('click', async ()=>{
+  const v = $('video');
+  if(!stream || !v.videoWidth){ setMsg($('estadoFoto'), 'La cámara aún no está lista.', 'warn'); return; }
+  $('btnFoto').disabled = true;
+  // foto chica (320 px de ancho) para que pese poco
+  const w = 320, h = Math.round(w * v.videoHeight / v.videoWidth);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(v, 0, 0, w, h);
+  const foto = c.toDataURL('image/jpeg', 0.6);
+  cerrarCamara();
+  setMsg($('estadoFoto'), 'Enviando…', '');
+  const id = $('numEmp').value.trim();
+  const { latitude:lat, longitude:lng, accuracy:acc } = posActual.coords;
+  try{
+    const envio = db.collection('bm160sync_mobile').add({
+      id, lat, lng, acc: Math.round(acc), zona: zonaActual || '', dist: distActual==null ? -1 : distActual,
+      tipo: tipoActual, foto, creado: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    await Promise.race([ envio, new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')), 20000)) ]);
+    lsSet('chk_id', id); lsSet('chk_ultima', String(Date.now()));
+    const hora = new Date().toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit' });
+    $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.remove('hidden');
+    $('listoIcono').textContent = '✅';
+    $('listoTexto').textContent = tipoActual + ' enviada a las ' + hora + (nombresPublicos && nombresPublicos[id] ? ', ' + nombresPublicos[id] : '') + '.';
+  }catch(e){
+    $('btnFoto').disabled = false;
+    setMsg($('estadoFoto'), 'No se pudo enviar. Revisa tu internet y vuelve a empezar.', 'bad');
+    $('btnCancelar').textContent = 'Volver a empezar';
+  }
+  $('btnFoto').disabled = false;
+});
+
+// Ayuda para administración: abrir la página con ?coords muestra las coordenadas de donde estás parado
+if(location.search.indexOf('coords') >= 0){
+  document.addEventListener('DOMContentLoaded', ()=>{
+    const box = document.createElement('div'); box.className = 'card'; box.innerHTML = '<label>Coordenadas de este lugar (para dar de alta la zona)</label><div class="msg mono" id="coordsTxt">Buscando…</div>';
+    document.querySelector('main').prepend(box);
+    navigator.geolocation.getCurrentPosition(p=>{
+      $('coordsTxt').textContent = p.coords.latitude.toFixed(6) + ', ' + p.coords.longitude.toFixed(6) + '  (±' + Math.round(p.coords.accuracy) + ' m)';
+    }, ()=>{ $('coordsTxt').textContent = 'No se pudo obtener la ubicación.'; }, { enableHighAccuracy:true, timeout:20000 });
+  });
+}
+iniciar();
+</script>
+</body>
+</html>
