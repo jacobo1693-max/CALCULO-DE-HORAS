@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checador de respaldo</title>
+<style>
+  :root{ --bg:#0e1626; --card:#16233b; --ink:#eef2f8; --soft:#9fb0c9; --line:#2a3b58; --brand:#4f86d6; --ok:#2e9e6b; --bad:#ff8a7a; --warn:#f5b45e; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; display:flex; justify-content:center; }
+  main{ width:100%; max-width:640px; padding:24px 20px; }
+  h1{ font-size:28px; margin:6px 0 2px; } .sub{ color:var(--soft); font-size:17px; margin:0 0 18px; }
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:18px; padding:20px; margin-bottom:16px; }
+  label{ display:block; font-size:16px; font-weight:600; color:var(--soft); margin-bottom:8px; }
+  input{ width:100%; font-size:34px; padding:14px 16px; border-radius:14px; border:1.5px solid var(--line); background:transparent; color:var(--ink); }
+  button{ width:100%; font-size:26px; font-weight:700; padding:26px 10px; border:0; border-radius:16px; background:var(--brand); color:#fff; margin-top:12px; }
+  .tipos{ display:flex; gap:14px; } .ent{ background:var(--ok); } .sal{ background:#b54708; }
+  button.sec{ background:transparent; color:var(--brand); border:1.5px solid var(--brand); font-size:18px; padding:14px; }
+  button:disabled{ opacity:.5; }
+  .msg{ font-size:20px; margin-top:14px; min-height:26px; } .ok{ color:#4cc38a; } .bad{ color:var(--bad); } .warn{ color:var(--warn); }
+  video{ width:100%; border-radius:16px; background:#000; aspect-ratio:4/3; object-fit:cover; transform:scaleX(-1); }
+  .hidden{ display:none; } .big{ font-size:70px; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="empresa">Checador de respaldo</h1>
+  <p class="sub">Solo para usar si el reloj biométrico falla.</p>
+  <div class="card" id="pasoId">
+    <label>Tu número de empleado</label>
+    <input type="tel" id="numEmp" inputmode="numeric" autocomplete="off">
+    <div class="msg" id="saludo"></div>
+    <div class="tipos">
+      <button id="btnEntrada" class="ent">⬇️ ENTRADA</button>
+      <button id="btnSalida" class="sal">⬆️ SALIDA</button>
+    </div>
+    <div class="msg" id="estado"></div>
+  </div>
+  <div class="card hidden" id="pasoFoto">
+    <div class="msg" id="tipoEtiqueta" style="margin:0 0 10px;font-weight:700;"></div>
+    <video id="video" autoplay playsinline muted></video>
+    <button id="btnFoto">Tomar foto y registrar</button>
+    <button class="sec" id="btnCancelar">Cancelar</button>
+    <div class="msg" id="estadoFoto"></div>
+  </div>
+  <div class="card hidden" id="pasoListo">
+    <div class="big">✅</div>
+    <div class="msg ok" id="listoTexto" style="text-align:center;font-size:26px;"></div>
+  </div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const FIREBASE_CONFIG = /*__FIREBASE_CONFIG__*/null;
+const CLAVE = /*__CLAVE__*/"";
+const EMPRESA = /*__EMPRESA__*/"";
+const $ = id => document.getElementById(id);
+let db = null, stream = null, tipo = 'Entrada', nombres = null;
+function setMsg(el, t, c){ el.className = 'msg ' + (c||''); el.textContent = t; }
+function setBtns(d){ $('btnEntrada').disabled = d; $('btnSalida').disabled = d; }
+async function iniciar(){
+  if(EMPRESA) $('empresa').textContent = EMPRESA + ' · Respaldo';
+  if(!FIREBASE_CONFIG || !CLAVE){ setMsg($('estado'), 'Página sin configurar. Descárgala de nuevo desde la app.', 'bad'); setBtns(true); return; }
+  try{ firebase.initializeApp(FIREBASE_CONFIG); await firebase.auth().signInAnonymously(); db = firebase.firestore(); }
+  catch(e){ setMsg($('estado'), 'Sin conexión con el servidor.', 'bad'); return; }
+  try{ const d = await db.collection('bm160sync_public').doc('empleados').get(); if(d.exists) nombres = d.data().nombres || null; }catch(e){}
+}
+$('numEmp').addEventListener('input', ()=>{
+  const id = $('numEmp').value.trim();
+  if(!nombres || !id){ $('saludo').textContent = ''; return; }
+  nombres[id] ? setMsg($('saludo'), 'Hola, ' + nombres[id] + ' 👋', 'ok') : setMsg($('saludo'), 'Ese número no aparece. Revísalo.', 'warn');
+});
+async function empezar(t){
+  tipo = t;
+  const id = $('numEmp').value.trim();
+  if(!id){ setMsg($('estado'), 'Escribe tu número de empleado.', 'bad'); return; }
+  if(nombres && !nombres[id]){ setMsg($('estado'), 'Ese número de empleado no existe.', 'bad'); return; }
+  setBtns(true); setMsg($('estado'), '', '');
+  $('tipoEtiqueta').textContent = 'Vas a registrar: ' + tipo.toUpperCase() + (nombres && nombres[id] ? ' — ' + nombres[id] : '');
+  $('pasoId').classList.add('hidden'); $('pasoFoto').classList.remove('hidden'); setMsg($('estadoFoto'), '', '');
+  try{ stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ideal:640}, height:{ideal:480} }, audio:false }); $('video').srcObject = stream; }
+  catch(e){ setMsg($('estadoFoto'), 'No pude abrir la cámara. Permite el acceso a la cámara.', 'bad'); }
+}
+function cerrarCamara(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; } }
+function volver(){ cerrarCamara(); $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.add('hidden'); $('pasoId').classList.remove('hidden'); $('numEmp').value=''; $('saludo').textContent=''; $('btnFoto').disabled=false; $('btnCancelar').textContent='Cancelar'; setBtns(false); }
+$('btnEntrada').onclick = ()=>empezar('Entrada'); $('btnSalida').onclick = ()=>empezar('Salida'); $('btnCancelar').onclick = volver;
+$('btnFoto').onclick = async ()=>{
+  const v = $('video'); if(!stream || !v.videoWidth){ setMsg($('estadoFoto'), 'La cámara aún no está lista.', 'warn'); return; }
+  $('btnFoto').disabled = true;
+  const w = 320, h = Math.round(w * v.videoHeight / v.videoWidth), c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(v, 0, 0, w, h); const foto = c.toDataURL('image/jpeg', 0.6); cerrarCamara();
+  setMsg($('estadoFoto'), 'Enviando…', ''); const id = $('numEmp').value.trim();
+  try{
+    const envio = db.collection('bm160sync_tablet').add({ id, tipo, foto, k: CLAVE, creado: firebase.firestore.FieldValue.serverTimestamp() });
+    await Promise.race([ envio, new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')), 20000)) ]);
+    const hora = new Date().toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit' });
+    $('pasoFoto').classList.add('hidden'); $('pasoListo').classList.remove('hidden');
+    $('listoTexto').textContent = tipo + ' enviada a las ' + hora + (nombres && nombres[id] ? ', ' + nombres[id] : '') + '.';
+    setTimeout(volver, 5000);
+  }catch(e){ $('btnFoto').disabled = false; setMsg($('estadoFoto'), 'No se pudo enviar. Revisa el internet y vuelve a empezar.', 'bad'); $('btnCancelar').textContent = 'Volver a empezar'; }
+};
+iniciar();
+</script>
+</body>
+</html>

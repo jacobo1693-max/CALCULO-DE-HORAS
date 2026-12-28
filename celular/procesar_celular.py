@@ -144,6 +144,60 @@ def cargar_zonas(db):
     return None  # None = no se pudo leer (no rechazar por zona)
 
 
+def cargar_clave_tablet(db):
+    try:
+        doc = db.collection("bm160sync").document("config").get()
+        if doc.exists:
+            return str(json.loads(doc.to_dict().get("value", "{}")).get("tabletClave", "") or "")
+    except Exception as e:
+        log(f"No pude leer la clave de la tablet: {e}")
+    return None
+
+
+def procesar_tablet(db, empleados, clave, ultimas):
+    docs = list(db.collection("bm160sync_tablet").stream())
+    n_ok = 0
+    docs.sort(key=lambda d: (d.to_dict() or {}).get("creado") or datetime.fromtimestamp(0, tz=timezone.utc))
+    for doc in docs:
+        d = doc.to_dict() or {}
+        id_ = str(d.get("id", "")).strip()
+        creado = d.get("creado")
+        motivo = None
+        if not clave or d.get("k") != clave:
+            motivo = "Tablet no autorizada (clave incorrecta)"
+        elif not id_ or creado is None:
+            motivo = "Datos incompletos"
+        elif empleados and id_ not in empleados:
+            motivo = "Número de empleado no existe"
+        elif empleados and empleados[id_].get("activo") is False:
+            motivo = "Empleado dado de baja"
+        if motivo is None:
+            local = creado.astimezone()
+            ts = int(local.timestamp() * 1000)
+            ant = ultimas.get(id_)
+            if ant is not None and abs(ts - ant) < SEGUNDOS_MIN_ENTRE_CHECADAS * 1000:
+                motivo = "Duplicada (menos de 1 minuto de la anterior)"
+            else:
+                ultimas[id_] = ts
+        if motivo is None:
+            nombre = (empleados.get(id_, {}).get("nombre") if empleados else None) or id_
+            punch_id = f"{id_}_{ts}"
+            db.collection("bm160sync_punches").document(punch_id).set({
+                "id": id_, "nombre": nombre, "fecha": local.strftime("%Y-%m-%d"), "hora": local.strftime("%H:%M:%S"),
+                "ts": ts, "origen": "celular", "zona": "TABLET", "dist": -1, "foto": True,
+                "tipo": d.get("tipo") if d.get("tipo") in ("Entrada", "Salida") else "",
+            })
+            if d.get("foto"):
+                db.collection("bm160sync_fotos").document(punch_id).set({"foto": d["foto"], "id": id_, "ts": ts})
+            n_ok += 1
+            log(f"OK  TABLET {id_} {nombre} {local.strftime('%Y-%m-%d %H:%M:%S')}")
+        else:
+            db.collection("bm160sync_rechazadas").add({"id": id_, "motivo": motivo, "creado": creado, "revisado": firestore.SERVER_TIMESTAMP})
+            log(f"RECHAZADA TABLET {id_}: {motivo}")
+        doc.reference.delete()
+    return n_ok
+
+
 def cargar_empleados(db):
     emp = {}
     for d in db.collection("bm160sync_employees").stream():
@@ -249,6 +303,7 @@ def main():
     db = conectar()
     empleados, t_emp = {}, 0
     zonas, t_zon = None, 0
+    clave_tablet = None
     ultimas = {}
     usados = set()
     log("Procesador de checadas por celular iniciado. Ctrl+C para detener.")
@@ -261,8 +316,12 @@ def main():
                 t_emp = ahora
             if ahora - t_zon > REFRESCAR_ZONAS_MIN * 60:
                 zonas = cargar_zonas(db)
+                clave_tablet = cargar_clave_tablet(db)
                 t_zon = ahora
             procesar_registros(db, empleados)
+            nt = procesar_tablet(db, empleados, clave_tablet, ultimas)
+            if nt:
+                log(f"{nt} checada(s) nueva(s) por tablet.")
             n = procesar(db, empleados, zonas, ultimas, usados)
             if n:
                 log(f"{n} checada(s) nueva(s) por celular.")
