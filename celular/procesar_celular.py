@@ -1,0 +1,189 @@
+# -*- coding: utf-8 -*-
+"""
+procesar_celular.py
+--------------------
+Recibe las checadas que los trabajadores mandan desde el celular (página checar.html),
+las revisa y las convierte en checadas normales para tu app de Control de Asistencia.
+
+Qué hace cada minuto:
+  1. Lee las checadas pendientes de la colección 'bm160sync_mobile'.
+  2. Usa la hora del SERVIDOR de Firebase (no la del celular), para que nadie pueda
+     cambiar la hora de su teléfono.
+  3. Revisa que el número de empleado exista y que la ubicación esté dentro de una zona
+     permitida (las zonas se dan de alta en la app: Configuración > Checar desde el celular).
+  4. Si todo está bien: crea la checada en 'bm160sync_punches' (la app la ve al sincronizar)
+     y guarda la selfie en 'bm160sync_fotos'.
+  5. Si algo está mal: la manda a 'bm160sync_rechazadas' con el motivo.
+  6. Borra la solicitud pendiente.
+
+Además, cada 30 minutos publica la lista de números de empleado (con su primer nombre)
+en 'bm160sync_public/empleados', para que la página del celular pueda saludar y avisar
+si alguien escribe mal su número.
+
+Usa el MISMO archivo firebase-credenciales.json que sync_checador.py (ponlo en la misma
+carpeta). Déjalo corriendo en una computadora que esté prendida en horario de trabajo.
+
+    python procesar_celular.py
+"""
+
+import json
+import time
+import math
+from datetime import datetime, timezone
+
+import firebase_admin
+from firebase_admin import credentials, firestore
+
+SERVICE_ACCOUNT_FILE = "firebase-credenciales.json"
+INTERVALO_SEGUNDOS = 60
+REFRESCAR_EMPLEADOS_MIN = 30
+REFRESCAR_ZONAS_MIN = 10
+SEGUNDOS_MIN_ENTRE_CHECADAS = 60   # evita duplicados de la misma persona
+
+
+def log(msg):
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def conectar():
+    if not firebase_admin._apps:
+        firebase_admin.initialize_app(credentials.Certificate(SERVICE_ACCOUNT_FILE))
+    return firestore.client()
+
+
+def distancia_m(lat1, lon1, lat2, lon2):
+    R = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * R * math.asin(math.sqrt(a))
+
+
+def cargar_zonas(db):
+    """Las zonas viven en la configuración de la app (documento bm160sync/config)."""
+    try:
+        doc = db.collection("bm160sync").document("config").get()
+        if doc.exists:
+            cfg = json.loads(doc.to_dict().get("value", "{}"))
+            zonas = cfg.get("zonasCelular", []) or []
+            return [z for z in zonas if z.get("lat") is not None and z.get("lng") is not None]
+    except Exception as e:
+        log(f"No pude leer las zonas: {e}")
+    return None  # None = no se pudo leer (no rechazar por zona)
+
+
+def cargar_empleados(db):
+    emp = {}
+    for d in db.collection("bm160sync_employees").stream():
+        x = d.to_dict() or {}
+        emp[str(x.get("id", d.id))] = x
+    return emp
+
+
+def publicar_nombres(db, empleados):
+    nombres = {}
+    for id_, x in empleados.items():
+        if x.get("activo") is False:
+            continue
+        nombre = (x.get("nombre") or "").strip()
+        nombres[id_] = nombre.split(" ")[0].capitalize() if nombre else id_
+    db.collection("bm160sync_public").document("empleados").set(
+        {"nombres": nombres, "actualizado": firestore.SERVER_TIMESTAMP}
+    )
+    log(f"Lista pública de empleados actualizada ({len(nombres)}).")
+
+
+def procesar(db, empleados, zonas, ultimas):
+    pendientes = list(db.collection("bm160sync_mobile").stream())
+    if not pendientes:
+        return 0
+    n_ok = 0
+    # procesar en orden de llegada
+    pendientes.sort(key=lambda d: (d.to_dict() or {}).get("creado") or datetime.fromtimestamp(0, tz=timezone.utc))
+    for doc in pendientes:
+        d = doc.to_dict() or {}
+        id_ = str(d.get("id", "")).strip()
+        creado = d.get("creado")
+        motivo = None
+        if not id_ or creado is None:
+            motivo = "Datos incompletos"
+        elif empleados and id_ not in empleados:
+            motivo = "Número de empleado no existe"
+        elif empleados and empleados[id_].get("activo") is False:
+            motivo = "Empleado dado de baja"
+        else:
+            lat, lng = d.get("lat"), d.get("lng")
+            if zonas:
+                try:
+                    mejor = min(((distancia_m(lat, lng, z["lat"], z["lng"]), z) for z in zonas), key=lambda t: t[0])
+                    if mejor[0] > float(mejor[1].get("radio", 150)):
+                        motivo = f"Fuera de zona ({round(mejor[0])} m de {mejor[1].get('nombre','')})"
+                except Exception:
+                    motivo = "Ubicación inválida"
+
+        if motivo is None:
+            local = creado.astimezone()  # hora del servidor, en la zona horaria de esta computadora
+            ts = int(local.timestamp() * 1000)
+            ant = ultimas.get(id_)
+            if ant is not None and abs(ts - ant) < SEGUNDOS_MIN_ENTRE_CHECADAS * 1000:
+                motivo = "Duplicada (menos de 1 minuto de la anterior)"
+            else:
+                ultimas[id_] = ts
+
+        if motivo is None:
+            nombre = (empleados.get(id_, {}).get("nombre") if empleados else None) or id_
+            punch_id = f"{id_}_{ts}"
+            db.collection("bm160sync_punches").document(punch_id).set({
+                "id": id_,
+                "nombre": nombre,
+                "fecha": local.strftime("%Y-%m-%d"),
+                "hora": local.strftime("%H:%M:%S"),
+                "ts": ts,
+                "origen": "celular",
+                "zona": d.get("zona", ""),
+                "dist": d.get("dist", -1),
+                "acc": d.get("acc", 0),
+                "lat": d.get("lat"),
+                "lng": d.get("lng"),
+                "foto": True,
+            })
+            if d.get("foto"):
+                db.collection("bm160sync_fotos").document(punch_id).set({"foto": d["foto"], "id": id_, "ts": ts})
+            n_ok += 1
+            log(f"OK  {id_} {nombre} {local.strftime('%Y-%m-%d %H:%M:%S')} ({d.get('zona','sin zona')})")
+        else:
+            db.collection("bm160sync_rechazadas").add({
+                "id": id_, "motivo": motivo, "lat": d.get("lat"), "lng": d.get("lng"),
+                "acc": d.get("acc"), "creado": creado, "revisado": firestore.SERVER_TIMESTAMP,
+            })
+            log(f"RECHAZADA  {id_}: {motivo}")
+        doc.reference.delete()
+    return n_ok
+
+
+def main():
+    db = conectar()
+    empleados, t_emp = {}, 0
+    zonas, t_zon = None, 0
+    ultimas = {}
+    log("Procesador de checadas por celular iniciado. Ctrl+C para detener.")
+    while True:
+        try:
+            ahora = time.time()
+            if ahora - t_emp > REFRESCAR_EMPLEADOS_MIN * 60:
+                empleados = cargar_empleados(db)
+                publicar_nombres(db, empleados)
+                t_emp = ahora
+            if ahora - t_zon > REFRESCAR_ZONAS_MIN * 60:
+                zonas = cargar_zonas(db)
+                t_zon = ahora
+            n = procesar(db, empleados, zonas, ultimas)
+            if n:
+                log(f"{n} checada(s) nueva(s) por celular.")
+        except Exception as e:
+            log(f"Error (se reintenta en un minuto): {e}")
+        time.sleep(INTERVALO_SEGUNDOS)
+
+
+if __name__ == "__main__":
+    main()

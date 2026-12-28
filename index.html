@@ -1249,6 +1249,11 @@
         <div class="field" style="min-width:200px;"><label>Messaging Sender ID</label><input type="text" id="fbSenderId" placeholder="123456789"></div>
         <div class="field" style="min-width:260px;"><label>App ID</label><input type="text" id="fbAppId" placeholder="1:123:web:abc123"></div>
       </div>
+      <div class="row" style="margin-top:12px;">
+        <div class="field" style="min-width:260px;"><label>Correo del administrador (opcional, recomendado)</label><input type="text" id="fbAdminEmail" placeholder="admin@tuempresa.com" autocomplete="off"></div>
+        <div class="field" style="min-width:200px;"><label>Contraseña del administrador</label><input type="password" id="fbAdminPass" autocomplete="off"></div>
+      </div>
+      <p class="sub" style="margin-top:6px;">Si activas el checado por celular, crea este usuario en Firebase (Authentication &gt; Método de acceso &gt; Correo y contraseña) y ponlo aquí: así solo tú podrás leer los datos de la nube.</p>
       <div class="row" style="margin-top:16px;">
         <button class="btn" id="btnConnectCloud">Conectar y sincronizar</button>
         <button class="btn secondary" id="btnSyncNow">Sincronizar ahora</button>
@@ -1256,6 +1261,27 @@
         <span class="sub" id="cloudMsg" style="margin:0;"></span>
       </div>
       <p class="sub" style="margin-top:10px;">La app ya no descarga ni combina nada de la nube por sí sola al abrirla — siempre vas a ver primero lo que está guardado en este navegador. Dale clic a <b>"Sincronizar ahora"</b> cuando quieras traer lo nuevo que haya subido el checador u otro dispositivo.</p>
+    </div>
+  
+    <h2 style="margin-top:34px;">Checar desde el celular</h2>
+    <p class="sub">Los trabajadores checan con una página en su celular (número de empleado + selfie + ubicación). Solo pueden checar estando dentro de una zona que des de alta aquí. Necesita el programa <b>procesar_celular.py</b> corriendo en una computadora (ver instrucciones).</p>
+    <div class="form-card">
+      <div class="row">
+        <div class="field" style="min-width:180px;"><label>Nombre de la zona</label><input type="text" id="zonaNombre" placeholder="Ej. Fábrica"></div>
+        <div class="field" style="min-width:140px;"><label>Latitud</label><input type="text" id="zonaLat" placeholder="28.4"></div>
+        <div class="field" style="min-width:140px;"><label>Longitud</label><input type="text" id="zonaLng" placeholder="-106.8"></div>
+        <div class="field" style="min-width:110px;"><label>Radio (metros)</label><input type="number" id="zonaRadio" value="150" min="20"></div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn secondary" id="btnZonaUbic">Usar mi ubicación actual</button>
+        <button class="btn" id="btnZonaAdd">Agregar zona</button>
+        <span class="sub" id="zonaMsg" style="margin:0;"></span>
+      </div>
+      <div id="zonasLista" style="margin-top:14px;"></div>
+      <div class="row" style="margin-top:16px;">
+        <button class="btn" id="btnGenChecar">Descargar checar.html</button>
+        <span class="sub" style="margin:0;">Sube ese archivo a GitHub (junto a index.html). Vuelve a descargarlo si cambias las zonas o la conexión a Firebase.</span>
+      </div>
     </div>
   </section>
 
@@ -1756,13 +1782,17 @@ async function cloudMergeOnConnect(diasPunches){
     }
   }catch(e){ console.error('Error combinando checadas (se conservan los datos locales sin cambios):', e); }
 }
+async function fbSignIn(cfg){
+  if(cfg && cfg.adminEmail && cfg.adminPass) await firebase.auth().signInWithEmailAndPassword(cfg.adminEmail, cfg.adminPass);
+  else await firebase.auth().signInAnonymously();
+}
 async function connectFirebase(cfg, isNewConnection){
   try{
     await ensureFirebaseSDK();
     if(firebase.apps && firebase.apps.length){ await firebase.app().delete(); }
     firebase.initializeApp(cfg);
     fbDb = firebase.firestore();
-    await firebase.auth().signInAnonymously();
+    await fbSignIn(cfg);
     CLOUD_ENABLED = true;
     localStorage.setItem(LS_PREFIX+'firebaseConfig', JSON.stringify(cfg));
     await cloudMergeOnConnect();
@@ -1789,7 +1819,7 @@ async function enableCloudWriteOnly(){
     if(firebase.apps && firebase.apps.length){ await firebase.app().delete(); }
     firebase.initializeApp(cfg);
     fbDb = firebase.firestore();
-    await firebase.auth().signInAnonymously();
+    await fbSignIn(cfg);
     CLOUD_ENABLED = true;
     setCloudStatus('Conectado. Los cambios que hagas aquí se suben solos. Usa "Sincronizar ahora" para traer cambios hechos en otros dispositivos.', true);
   }catch(e){
@@ -1927,6 +1957,7 @@ function applyConfigToForm(){
   document.querySelectorAll('#cfgDias input[type=checkbox]').forEach(cb=>{ cb.checked = CONFIG.dias.includes(+cb.value); });
   applyBrand();
   applyCloudFormState();
+  renderZonasCelular();
 }
 function applyCloudFormState(){
   try{
@@ -1939,6 +1970,8 @@ function applyCloudFormState(){
       document.getElementById('fbStorageBucket').value = cfg.storageBucket || '';
       document.getElementById('fbSenderId').value = cfg.messagingSenderId || '';
       document.getElementById('fbAppId').value = cfg.appId || '';
+      document.getElementById('fbAdminEmail').value = cfg.adminEmail || '';
+      document.getElementById('fbAdminPass').value = cfg.adminPass || '';
       if(CLOUD_ENABLED) setCloudStatus('Conectado. Los cambios que hagas aquí se suben solos. Usa "Sincronizar ahora" para traer cambios hechos en otros dispositivos.', true);
       else setCloudStatus('Conectando…', false);
     }
@@ -2868,7 +2901,9 @@ document.getElementById('btnConnectCloud').addEventListener('click', async ()=>{
     projectId: document.getElementById('fbProjectId').value.trim(),
     storageBucket: document.getElementById('fbStorageBucket').value.trim(),
     messagingSenderId: document.getElementById('fbSenderId').value.trim(),
-    appId: document.getElementById('fbAppId').value.trim()
+    appId: document.getElementById('fbAppId').value.trim(),
+    adminEmail: document.getElementById('fbAdminEmail').value.trim(),
+    adminPass: document.getElementById('fbAdminPass').value
   };
   if(!cfg.apiKey || !cfg.projectId || !cfg.appId){ toast('Faltan datos de la configuración de Firebase.'); return; }
   setCloudStatus('Conectando…', false);
@@ -2884,7 +2919,7 @@ document.getElementById('btnDisconnectCloud').addEventListener('click', ()=>{
   CLOUD_ENABLED = false;
   fbDb = null;
   localStorage.removeItem(LS_PREFIX+'firebaseConfig');
-  ['fbApiKey','fbAuthDomain','fbProjectId','fbStorageBucket','fbSenderId','fbAppId'].forEach(id=>document.getElementById(id).value='');
+  ['fbApiKey','fbAuthDomain','fbProjectId','fbStorageBucket','fbSenderId','fbAppId','fbAdminEmail','fbAdminPass'].forEach(id=>document.getElementById(id).value='');
   setCloudStatus('No conectado — los datos solo se guardan en este navegador.', false);
   toast('Sincronización desconectada.');
 });
@@ -3949,6 +3984,71 @@ document.getElementById('btnHcExcel').addEventListener('click', async ()=>{
   });
   XLSX.writeFile(wb, `hoja_checadas_${reps[0].from}_a_${reps[0].to}.xlsx`);
 });
+
+
+/* ---------- CHECAR DESDE EL CELULAR: zonas y generador de checar.html ---------- */
+const CHECAR_TEMPLATE_B64 = 'PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVzIj4KPGhlYWQ+CjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij4KPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xLCB2aWV3cG9ydC1maXQ9Y292ZXIiPgo8bWV0YSBuYW1lPSJhcHBsZS1tb2JpbGUtd2ViLWFwcC1jYXBhYmxlIiBjb250ZW50PSJ5ZXMiPgo8bWV0YSBuYW1lPSJ0aGVtZS1jb2xvciIgY29udGVudD0iIzE2MjMzYiI+Cjx0aXRsZT5DaGVjYXIgYXNpc3RlbmNpYTwvdGl0bGU+CjxzdHlsZT4KICA6cm9vdHsgLS1iZzojZWVmMmY2OyAtLWNhcmQ6I2ZmZjsgLS1pbms6IzE2MjMzYjsgLS1zb2Z0OiM1ZDZiODI7IC0tbGluZTojZDhlMGVhOyAtLWJyYW5kOiMxZjNhNWY7IC0tb2s6IzE4Nzk0ZTsgLS1iYWQ6I2I0MjMxODsgLS13YXJuOiNiNTQ3MDg7IH0KICBAbWVkaWEgKHByZWZlcnMtY29sb3Itc2NoZW1lOiBkYXJrKXsgOnJvb3R7IC0tYmc6IzBlMTYyNjsgLS1jYXJkOiMxNjIzM2I7IC0taW5rOiNlZWYyZjg7IC0tc29mdDojOWZiMGM5OyAtLWxpbmU6IzJhM2I1ODsgLS1icmFuZDojNGY4NmQ2OyAtLW9rOiM0Y2MzOGE7IC0tYmFkOiNmZjhhN2E7IC0td2FybjojZjViNDVlOyB9IH0KICAqeyBib3gtc2l6aW5nOmJvcmRlci1ib3g7IH0KICBib2R5eyBtYXJnaW46MDsgZm9udC1mYW1pbHk6c3lzdGVtLXVpLC1hcHBsZS1zeXN0ZW0sU2Vnb2UgVUksUm9ib3RvLEFyaWFsLHNhbnMtc2VyaWY7IGJhY2tncm91bmQ6dmFyKC0tYmcpOyBjb2xvcjp2YXIoLS1pbmspOyBtaW4taGVpZ2h0OjEwMHZoOyBkaXNwbGF5OmZsZXg7IGp1c3RpZnktY29udGVudDpjZW50ZXI7IH0KICBtYWlueyB3aWR0aDoxMDAlOyBtYXgtd2lkdGg6NDQwcHg7IHBhZGRpbmc6MjBweCAxNnB4IGNhbGMoMjRweCArIGVudihzYWZlLWFyZWEtaW5zZXQtYm90dG9tKSk7IH0KICBoMXsgZm9udC1zaXplOjIwcHg7IG1hcmdpbjo2cHggMCAycHg7IH0KICAuc3VieyBjb2xvcjp2YXIoLS1zb2Z0KTsgZm9udC1zaXplOjE0cHg7IG1hcmdpbjowIDAgMTZweDsgfQogIC5jYXJkeyBiYWNrZ3JvdW5kOnZhcigtLWNhcmQpOyBib3JkZXI6MXB4IHNvbGlkIHZhcigtLWxpbmUpOyBib3JkZXItcmFkaXVzOjE2cHg7IHBhZGRpbmc6MTZweDsgbWFyZ2luLWJvdHRvbToxNHB4OyB9CiAgbGFiZWx7IGRpc3BsYXk6YmxvY2s7IGZvbnQtc2l6ZToxM3B4OyBmb250LXdlaWdodDo2MDA7IGNvbG9yOnZhcigtLXNvZnQpOyBtYXJnaW4tYm90dG9tOjZweDsgfQogIGlucHV0W3R5cGU9dGV4dF0sIGlucHV0W3R5cGU9dGVsXSwgaW5wdXRbdHlwZT1udW1iZXJdeyB3aWR0aDoxMDAlOyBmb250LXNpemU6MjJweDsgcGFkZGluZzoxMnB4IDE0cHg7IGJvcmRlci1yYWRpdXM6MTJweDsgYm9yZGVyOjEuNXB4IHNvbGlkIHZhcigtLWxpbmUpOyBiYWNrZ3JvdW5kOnRyYW5zcGFyZW50OyBjb2xvcjp2YXIoLS1pbmspOyB9CiAgYnV0dG9ueyB3aWR0aDoxMDAlOyBmb250LXNpemU6MThweDsgZm9udC13ZWlnaHQ6NzAwOyBwYWRkaW5nOjE2cHg7IGJvcmRlcjowOyBib3JkZXItcmFkaXVzOjE0cHg7IGJhY2tncm91bmQ6dmFyKC0tYnJhbmQpOyBjb2xvcjojZmZmOyBtYXJnaW4tdG9wOjEycHg7IH0KICBidXR0b24uc2VjeyBiYWNrZ3JvdW5kOnRyYW5zcGFyZW50OyBjb2xvcjp2YXIoLS1icmFuZCk7IGJvcmRlcjoxLjVweCBzb2xpZCB2YXIoLS1icmFuZCk7IGZvbnQtc2l6ZToxNXB4OyBwYWRkaW5nOjEycHg7IH0KICBidXR0b246ZGlzYWJsZWR7IG9wYWNpdHk6LjU7IH0KICAubXNneyBmb250LXNpemU6MTVweDsgbGluZS1oZWlnaHQ6MS40OyBtYXJnaW4tdG9wOjEycHg7IH0KICAub2t7IGNvbG9yOnZhcigtLW9rKTsgfSAuYmFkeyBjb2xvcjp2YXIoLS1iYWQpOyB9IC53YXJueyBjb2xvcjp2YXIoLS13YXJuKTsgfQogIC5iaWd7IGZvbnQtc2l6ZTo0NHB4OyB0ZXh0LWFsaWduOmNlbnRlcjsgbWFyZ2luOjZweCAwOyB9CiAgdmlkZW8sIGNhbnZhcy5wcmV2aWV3eyB3aWR0aDoxMDAlOyBib3JkZXItcmFkaXVzOjE0cHg7IGJhY2tncm91bmQ6IzAwMDsgYXNwZWN0LXJhdGlvOjMvNDsgb2JqZWN0LWZpdDpjb3ZlcjsgdHJhbnNmb3JtOnNjYWxlWCgtMSk7IH0KICAuaGlkZGVueyBkaXNwbGF5Om5vbmU7IH0KICAubW9ub3sgZm9udC1mYW1pbHk6dWktbW9ub3NwYWNlLE1lbmxvLENvbnNvbGFzLG1vbm9zcGFjZTsgfQogIC5zbWFsbHsgZm9udC1zaXplOjEycHg7IGNvbG9yOnZhcigtLXNvZnQpOyBtYXJnaW4tdG9wOjE0cHg7IGxpbmUtaGVpZ2h0OjEuNDU7IH0KPC9zdHlsZT4KPC9oZWFkPgo8Ym9keT4KPG1haW4+CiAgPGgxIGlkPSJlbXByZXNhIj5DaGVjYXIgYXNpc3RlbmNpYTwvaDE+CiAgPHAgY2xhc3M9InN1YiI+UmVnaXN0cmEgdHUgZW50cmFkYSBvIHNhbGlkYSBkZXNkZSB0dSBjZWx1bGFyLjwvcD4KCiAgPGRpdiBjbGFzcz0iY2FyZCIgaWQ9InBhc29JZCI+CiAgICA8bGFiZWwgZm9yPSJudW1FbXAiPlR1IG7Dum1lcm8gZGUgZW1wbGVhZG88L2xhYmVsPgogICAgPGlucHV0IHR5cGU9InRlbCIgaWQ9Im51bUVtcCIgaW5wdXRtb2RlPSJudW1lcmljIiBhdXRvY29tcGxldGU9Im9mZiIgcGxhY2Vob2xkZXI9IkVqLiAyMTAiPgogICAgPGRpdiBjbGFzcz0ibXNnIiBpZD0ic2FsdWRvIj48L2Rpdj4KICAgIDxidXR0b24gaWQ9ImJ0bkNoZWNhciI+Q2hlY2FyPC9idXR0b24+CiAgICA8ZGl2IGNsYXNzPSJtc2ciIGlkPSJlc3RhZG8iPjwvZGl2PgogIDwvZGl2PgoKICA8ZGl2IGNsYXNzPSJjYXJkIGhpZGRlbiIgaWQ9InBhc29Gb3RvIj4KICAgIDxsYWJlbD5Uw7NtYXRlIHVuYSBzZWxmaWUgcGFyYSBjb25maXJtYXIgcXVlIGVyZXMgdMO6PC9sYWJlbD4KICAgIDx2aWRlbyBpZD0idmlkZW8iIGF1dG9wbGF5IHBsYXlzaW5saW5lIG11dGVkPjwvdmlkZW8+CiAgICA8Y2FudmFzIGlkPSJwcmV2aWV3IiBjbGFzcz0icHJldmlldyBoaWRkZW4iPjwvY2FudmFzPgogICAgPGJ1dHRvbiBpZD0iYnRuRm90byI+VG9tYXIgZm90byB5IHJlZ2lzdHJhcjwvYnV0dG9uPgogICAgPGJ1dHRvbiBjbGFzcz0ic2VjIiBpZD0iYnRuQ2FuY2VsYXIiPkNhbmNlbGFyPC9idXR0b24+CiAgICA8ZGl2IGNsYXNzPSJtc2ciIGlkPSJlc3RhZG9Gb3RvIj48L2Rpdj4KICA8L2Rpdj4KCiAgPGRpdiBjbGFzcz0iY2FyZCBoaWRkZW4iIGlkPSJwYXNvTGlzdG8iPgogICAgPGRpdiBjbGFzcz0iYmlnIiBpZD0ibGlzdG9JY29ubyI+4pyFPC9kaXY+CiAgICA8ZGl2IGNsYXNzPSJtc2ciIGlkPSJsaXN0b1RleHRvIiBzdHlsZT0idGV4dC1hbGlnbjpjZW50ZXI7IGZvbnQtc2l6ZToxOHB4OyI+PC9kaXY+CiAgICA8YnV0dG9uIGNsYXNzPSJzZWMiIGlkPSJidG5PdHJhIj5MaXN0bzwvYnV0dG9uPgogIDwvZGl2PgoKICA8cCBjbGFzcz0ic21hbGwiPlNlIGd1YXJkYSBsYSBob3JhLCB0dSB1YmljYWNpw7NuIGVuIGVsIG1vbWVudG8gZGUgY2hlY2FyIHkgdW5hIGZvdG8uIE5vIHNlIHJhc3RyZWEgdHUgdWJpY2FjacOzbiBlbiBvdHJvIG1vbWVudG8uIFNvbG8gcHVlZGVzIGNoZWNhciBlc3RhbmRvIGRlbnRybyBkZSBsYSB6b25hIGRlIHRyYWJham8uPC9wPgo8L21haW4+Cgo8c2NyaXB0IHNyYz0iaHR0cHM6Ly93d3cuZ3N0YXRpYy5jb20vZmlyZWJhc2Vqcy8xMC4xMi4yL2ZpcmViYXNlLWFwcC1jb21wYXQuanMiPjwvc2NyaXB0Pgo8c2NyaXB0IHNyYz0iaHR0cHM6Ly93d3cuZ3N0YXRpYy5jb20vZmlyZWJhc2Vqcy8xMC4xMi4yL2ZpcmViYXNlLWF1dGgtY29tcGF0LmpzIj48L3NjcmlwdD4KPHNjcmlwdCBzcmM9Imh0dHBzOi8vd3d3LmdzdGF0aWMuY29tL2ZpcmViYXNlanMvMTAuMTIuMi9maXJlYmFzZS1maXJlc3RvcmUtY29tcGF0LmpzIj48L3NjcmlwdD4KPHNjcmlwdD4KY29uc3QgRklSRUJBU0VfQ09ORklHID0gLypfX0ZJUkVCQVNFX0NPTkZJR19fKi9udWxsOwpjb25zdCBaT05BUyA9IC8qX19aT05BU19fKi9bXTsKY29uc3QgRU1QUkVTQSA9IC8qX19FTVBSRVNBX18qLyIiOwpjb25zdCBFU1BFUkFfU0VHID0gNjA7ICAgICAgIC8vIG1pbnV0b3MgbcOtbmltb3MgZW50cmUgdW5hIGNoZWNhZGEgeSBvdHJhIGRlc2RlIGVzdGUgY2VsdWxhciAoZW4gc2VndW5kb3MpCmNvbnN0IE1BWF9QUkVDSVNJT05fTSA9IDE1MDsgLy8gc2kgZWwgR1BTIGVzIG3DoXMgaW1wcmVjaXNvIHF1ZSBlc3RvLCBzZSBwaWRlIGludGVudGFyIGRlIG51ZXZvCgpjb25zdCAkID0gaWQgPT4gZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoaWQpOwpsZXQgZGIgPSBudWxsLCBzdHJlYW0gPSBudWxsLCBwb3NBY3R1YWwgPSBudWxsLCB6b25hQWN0dWFsID0gbnVsbCwgZGlzdEFjdHVhbCA9IG51bGwsIG5vbWJyZXNQdWJsaWNvcyA9IG51bGw7CgpmdW5jdGlvbiBsc0dldChrKXsgdHJ5eyByZXR1cm4gbG9jYWxTdG9yYWdlLmdldEl0ZW0oayk7IH1jYXRjaChlKXsgcmV0dXJuIG51bGw7IH0gfQpmdW5jdGlvbiBsc1NldChrLHYpeyB0cnl7IGxvY2FsU3RvcmFnZS5zZXRJdGVtKGssdik7IH1jYXRjaChlKXt9IH0KCmZ1bmN0aW9uIGRpc3RNKGxhdDEsbG9uMSxsYXQyLGxvbjIpewogIGNvbnN0IFI9NjM3MTAwMCwgcmFkPXg9PngqTWF0aC5QSS8xODA7CiAgY29uc3QgZExhdD1yYWQobGF0Mi1sYXQxKSwgZExvbj1yYWQobG9uMi1sb24xKTsKICBjb25zdCBhPU1hdGguc2luKGRMYXQvMikqKjIrTWF0aC5jb3MocmFkKGxhdDEpKSpNYXRoLmNvcyhyYWQobGF0MikpKk1hdGguc2luKGRMb24vMikqKjI7CiAgcmV0dXJuIDIqUipNYXRoLmFzaW4oTWF0aC5zcXJ0KGEpKTsKfQpmdW5jdGlvbiBzZXRNc2coZWwsIHR4dCwgY2xzKXsgZWwuY2xhc3NOYW1lID0gJ21zZyAnICsgKGNsc3x8JycpOyBlbC50ZXh0Q29udGVudCA9IHR4dDsgfQoKYXN5bmMgZnVuY3Rpb24gaW5pY2lhcigpewogIGlmKEVNUFJFU0EpICQoJ2VtcHJlc2EnKS50ZXh0Q29udGVudCA9IEVNUFJFU0E7CiAgY29uc3QgbklkID0gbHNHZXQoJ2Noa19pZCcpOyBpZihuSWQpICQoJ251bUVtcCcpLnZhbHVlID0gbklkOwogIGlmKCFGSVJFQkFTRV9DT05GSUcpeyBzZXRNc2coJCgnZXN0YWRvJyksICdFc3RhIHDDoWdpbmEgYcO6biBubyBlc3TDoSBjb25maWd1cmFkYS4gUGlkZSBhIGFkbWluaXN0cmFjacOzbiBxdWUgbGEgZ2VuZXJlIGRlc2RlIGVsIHByb2dyYW1hIGRlIGFzaXN0ZW5jaWEuJywgJ2JhZCcpOyAkKCdidG5DaGVjYXInKS5kaXNhYmxlZCA9IHRydWU7IHJldHVybjsgfQogIHRyeXsKICAgIGZpcmViYXNlLmluaXRpYWxpemVBcHAoRklSRUJBU0VfQ09ORklHKTsKICAgIGF3YWl0IGZpcmViYXNlLmF1dGgoKS5zaWduSW5Bbm9ueW1vdXNseSgpOwogICAgZGIgPSBmaXJlYmFzZS5maXJlc3RvcmUoKTsKICB9Y2F0Y2goZSl7IHNldE1zZygkKCdlc3RhZG8nKSwgJ05vIGhheSBjb25leGnDs24gY29uIGVsIHNlcnZpZG9yLiBSZXZpc2EgdHUgaW50ZXJuZXQuJywgJ2JhZCcpOyByZXR1cm47IH0KICB0cnl7CiAgICBjb25zdCBkID0gYXdhaXQgZGIuY29sbGVjdGlvbignYm0xNjBzeW5jX3B1YmxpYycpLmRvYygnZW1wbGVhZG9zJykuZ2V0KCk7CiAgICBpZihkLmV4aXN0cykgbm9tYnJlc1B1YmxpY29zID0gZC5kYXRhKCkubm9tYnJlcyB8fCBudWxsOwogIH1jYXRjaChlKXt9CiAgYWN0dWFsaXphU2FsdWRvKCk7Cn0KZnVuY3Rpb24gYWN0dWFsaXphU2FsdWRvKCl7CiAgY29uc3QgaWQgPSAkKCdudW1FbXAnKS52YWx1ZS50cmltKCk7CiAgaWYoIW5vbWJyZXNQdWJsaWNvcyB8fCAhaWQpeyAkKCdzYWx1ZG8nKS50ZXh0Q29udGVudCA9ICcnOyByZXR1cm47IH0KICBpZihub21icmVzUHVibGljb3NbaWRdKXsgc2V0TXNnKCQoJ3NhbHVkbycpLCAnSG9sYSwgJyArIG5vbWJyZXNQdWJsaWNvc1tpZF0gKyAnIPCfkYsnLCAnb2snKTsgfQogIGVsc2UgeyBzZXRNc2coJCgnc2FsdWRvJyksICdFc2UgbsO6bWVybyBubyBhcGFyZWNlLiBSZXbDrXNhbG8uJywgJ3dhcm4nKTsgfQp9CiQoJ251bUVtcCcpLmFkZEV2ZW50TGlzdGVuZXIoJ2lucHV0JywgYWN0dWFsaXphU2FsdWRvKTsKCmZ1bmN0aW9uIG9idGVuZXJVYmljYWNpb24oKXsKICByZXR1cm4gbmV3IFByb21pc2UoKHJlcywgcmVqKT0+ewogICAgaWYoIW5hdmlnYXRvci5nZW9sb2NhdGlvbikgcmV0dXJuIHJlaihuZXcgRXJyb3IoJ1R1IG5hdmVnYWRvciBubyBwZXJtaXRlIHViaWNhY2nDs24uJykpOwogICAgbmF2aWdhdG9yLmdlb2xvY2F0aW9uLmdldEN1cnJlbnRQb3NpdGlvbihyZXMsIHJlaiwgeyBlbmFibGVIaWdoQWNjdXJhY3k6dHJ1ZSwgdGltZW91dDoyMDAwMCwgbWF4aW11bUFnZTowIH0pOwogIH0pOwp9CgokKCdidG5DaGVjYXInKS5hZGRFdmVudExpc3RlbmVyKCdjbGljaycsIGFzeW5jICgpPT57CiAgY29uc3QgaWQgPSAkKCdudW1FbXAnKS52YWx1ZS50cmltKCk7CiAgaWYoIWlkKXsgc2V0TXNnKCQoJ2VzdGFkbycpLCAnRXNjcmliZSB0dSBuw7ptZXJvIGRlIGVtcGxlYWRvLicsICdiYWQnKTsgcmV0dXJuOyB9CiAgaWYobm9tYnJlc1B1YmxpY29zICYmICFub21icmVzUHVibGljb3NbaWRdKXsgc2V0TXNnKCQoJ2VzdGFkbycpLCAnRXNlIG7Dum1lcm8gZGUgZW1wbGVhZG8gbm8gZXhpc3RlLiBSZXbDrXNhbG8uJywgJ2JhZCcpOyByZXR1cm47IH0KICBjb25zdCB1bHRpbWEgPSArbHNHZXQoJ2Noa191bHRpbWEnKSB8fCAwOwogIGNvbnN0IGZhbHRhID0gTWF0aC5jZWlsKCh1bHRpbWEgKyBFU1BFUkFfU0VHKjEwMDAgLSBEYXRlLm5vdygpKS8xMDAwKTsKICBpZihmYWx0YSA+IDApeyBzZXRNc2coJCgnZXN0YWRvJyksICdZYSBjaGVjYXN0ZSBoYWNlIHVuIG1vbWVudG8uIEVzcGVyYSAnICsgZmFsdGEgKyAnIHMuJywgJ3dhcm4nKTsgcmV0dXJuOyB9CiAgJCgnYnRuQ2hlY2FyJykuZGlzYWJsZWQgPSB0cnVlOwogIHNldE1zZygkKCdlc3RhZG8nKSwgJ0J1c2NhbmRvIHR1IHViaWNhY2nDs27igKYgKGFjZXB0YSBlbCBwZXJtaXNvIGRlIHViaWNhY2nDs24pJywgJycpOwogIHRyeXsKICAgIHBvc0FjdHVhbCA9IGF3YWl0IG9idGVuZXJVYmljYWNpb24oKTsKICB9Y2F0Y2goZSl7CiAgICAkKCdidG5DaGVjYXInKS5kaXNhYmxlZCA9IGZhbHNlOwogICAgc2V0TXNnKCQoJ2VzdGFkbycpLCAnTm8gcHVkZSBvYnRlbmVyIHR1IHViaWNhY2nDs24uIEFjdGl2YSBlbCBHUFMgeSBwZXJtaXRlIGxhIHViaWNhY2nDs24gcGFyYSBlc3RhIHDDoWdpbmEsIGUgaW50ZW50YSBkZSBudWV2by4nLCAnYmFkJyk7CiAgICByZXR1cm47CiAgfQogIGNvbnN0IHsgbGF0aXR1ZGU6bGF0LCBsb25naXR1ZGU6bG5nLCBhY2N1cmFjeTphY2MgfSA9IHBvc0FjdHVhbC5jb29yZHM7CiAgaWYoYWNjID4gTUFYX1BSRUNJU0lPTl9NKXsKICAgICQoJ2J0bkNoZWNhcicpLmRpc2FibGVkID0gZmFsc2U7CiAgICBzZXRNc2coJCgnZXN0YWRvJyksICdUdSBHUFMgbm8gZXMgc3VmaWNpZW50ZW1lbnRlIHByZWNpc28gKMKxJyArIE1hdGgucm91bmQoYWNjKSArICcgbSkuIFNhbCBhIHVuIGx1Z2FyIGFiaWVydG8geSB2dWVsdmUgYSBpbnRlbnRhci4nLCAnd2FybicpOwogICAgcmV0dXJuOwogIH0KICB6b25hQWN0dWFsID0gbnVsbDsgZGlzdEFjdHVhbCA9IG51bGw7CiAgaWYoWk9OQVMubGVuZ3RoKXsKICAgIGxldCBtZWpvciA9IG51bGw7CiAgICBaT05BUy5mb3JFYWNoKHo9PnsgY29uc3QgZCA9IGRpc3RNKGxhdCxsbmcsei5sYXQsei5sbmcpOyBpZighbWVqb3IgfHwgZCA8IG1lam9yLmQpIG1lam9yID0geyB6LCBkIH07IH0pOwogICAgaWYobWVqb3IuZCA+IG1lam9yLnoucmFkaW8pewogICAgICAkKCdidG5DaGVjYXInKS5kaXNhYmxlZCA9IGZhbHNlOwogICAgICBzZXRNc2coJCgnZXN0YWRvJyksICdFc3TDoXMgYSAnICsgTWF0aC5yb3VuZChtZWpvci5kKSArICcgbSBkZSAnICsgbWVqb3Iuei5ub21icmUgKyAnLiBEZWJlcyBlc3RhciBhIG1lbm9zIGRlICcgKyBtZWpvci56LnJhZGlvICsgJyBtIHBhcmEgY2hlY2FyLicsICdiYWQnKTsKICAgICAgcmV0dXJuOwogICAgfQogICAgem9uYUFjdHVhbCA9IG1lam9yLnoubm9tYnJlOyBkaXN0QWN0dWFsID0gTWF0aC5yb3VuZChtZWpvci5kKTsKICB9CiAgc2V0TXNnKCQoJ2VzdGFkbycpLCAnJywgJycpOwogIGFicmlyQ2FtYXJhKCk7Cn0pOwoKYXN5bmMgZnVuY3Rpb24gYWJyaXJDYW1hcmEoKXsKICAkKCdwYXNvSWQnKS5jbGFzc0xpc3QuYWRkKCdoaWRkZW4nKTsgJCgncGFzb0ZvdG8nKS5jbGFzc0xpc3QucmVtb3ZlKCdoaWRkZW4nKTsKICAkKCdwcmV2aWV3JykuY2xhc3NMaXN0LmFkZCgnaGlkZGVuJyk7ICQoJ3ZpZGVvJykuY2xhc3NMaXN0LnJlbW92ZSgnaGlkZGVuJyk7CiAgc2V0TXNnKCQoJ2VzdGFkb0ZvdG8nKSwgJycsICcnKTsKICB0cnl7CiAgICBzdHJlYW0gPSBhd2FpdCBuYXZpZ2F0b3IubWVkaWFEZXZpY2VzLmdldFVzZXJNZWRpYSh7IHZpZGVvOnsgZmFjaW5nTW9kZTondXNlcicsIHdpZHRoOntpZGVhbDo2NDB9LCBoZWlnaHQ6e2lkZWFsOjQ4MH0gfSwgYXVkaW86ZmFsc2UgfSk7CiAgICAkKCd2aWRlbycpLnNyY09iamVjdCA9IHN0cmVhbTsKICB9Y2F0Y2goZSl7CiAgICBzZXRNc2coJCgnZXN0YWRvRm90bycpLCAnTm8gcHVkZSBhYnJpciBsYSBjw6FtYXJhLiBQZXJtaXRlIGVsIGFjY2VzbyBhIGxhIGPDoW1hcmEgcGFyYSBlc3RhIHDDoWdpbmEuJywgJ2JhZCcpOwogIH0KfQpmdW5jdGlvbiBjZXJyYXJDYW1hcmEoKXsgaWYoc3RyZWFtKXsgc3RyZWFtLmdldFRyYWNrcygpLmZvckVhY2godD0+dC5zdG9wKCkpOyBzdHJlYW0gPSBudWxsOyB9IH0KZnVuY3Rpb24gdm9sdmVyKCl7CiAgY2VycmFyQ2FtYXJhKCk7CiAgJCgncGFzb0ZvdG8nKS5jbGFzc0xpc3QuYWRkKCdoaWRkZW4nKTsgJCgncGFzb0xpc3RvJykuY2xhc3NMaXN0LmFkZCgnaGlkZGVuJyk7ICQoJ3Bhc29JZCcpLmNsYXNzTGlzdC5yZW1vdmUoJ2hpZGRlbicpOwogICQoJ2J0bkNoZWNhcicpLmRpc2FibGVkID0gZmFsc2U7Cn0KJCgnYnRuQ2FuY2VsYXInKS5hZGRFdmVudExpc3RlbmVyKCdjbGljaycsIHZvbHZlcik7CiQoJ2J0bk90cmEnKS5hZGRFdmVudExpc3RlbmVyKCdjbGljaycsICgpPT57IHNldE1zZygkKCdlc3RhZG8nKSwgJycsICcnKTsgdm9sdmVyKCk7IH0pOwoKJCgnYnRuRm90bycpLmFkZEV2ZW50TGlzdGVuZXIoJ2NsaWNrJywgYXN5bmMgKCk9PnsKICBjb25zdCB2ID0gJCgndmlkZW8nKTsKICBpZighc3RyZWFtIHx8ICF2LnZpZGVvV2lkdGgpeyBzZXRNc2coJCgnZXN0YWRvRm90bycpLCAnTGEgY8OhbWFyYSBhw7puIG5vIGVzdMOhIGxpc3RhLicsICd3YXJuJyk7IHJldHVybjsgfQogICQoJ2J0bkZvdG8nKS5kaXNhYmxlZCA9IHRydWU7CiAgLy8gZm90byBjaGljYSAoMzIwIHB4IGRlIGFuY2hvKSBwYXJhIHF1ZSBwZXNlIHBvY28KICBjb25zdCB3ID0gMzIwLCBoID0gTWF0aC5yb3VuZCh3ICogdi52aWRlb0hlaWdodCAvIHYudmlkZW9XaWR0aCk7CiAgY29uc3QgYyA9IGRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoJ2NhbnZhcycpOyBjLndpZHRoID0gdzsgYy5oZWlnaHQgPSBoOwogIGMuZ2V0Q29udGV4dCgnMmQnKS5kcmF3SW1hZ2UodiwgMCwgMCwgdywgaCk7CiAgY29uc3QgZm90byA9IGMudG9EYXRhVVJMKCdpbWFnZS9qcGVnJywgMC42KTsKICBjZXJyYXJDYW1hcmEoKTsKICBzZXRNc2coJCgnZXN0YWRvRm90bycpLCAnRW52aWFuZG/igKYnLCAnJyk7CiAgY29uc3QgaWQgPSAkKCdudW1FbXAnKS52YWx1ZS50cmltKCk7CiAgY29uc3QgeyBsYXRpdHVkZTpsYXQsIGxvbmdpdHVkZTpsbmcsIGFjY3VyYWN5OmFjYyB9ID0gcG9zQWN0dWFsLmNvb3JkczsKICB0cnl7CiAgICBjb25zdCBlbnZpbyA9IGRiLmNvbGxlY3Rpb24oJ2JtMTYwc3luY19tb2JpbGUnKS5hZGQoewogICAgICBpZCwgbGF0LCBsbmcsIGFjYzogTWF0aC5yb3VuZChhY2MpLCB6b25hOiB6b25hQWN0dWFsIHx8ICcnLCBkaXN0OiBkaXN0QWN0dWFsPT1udWxsID8gLTEgOiBkaXN0QWN0dWFsLAogICAgICBmb3RvLCBjcmVhZG86IGZpcmViYXNlLmZpcmVzdG9yZS5GaWVsZFZhbHVlLnNlcnZlclRpbWVzdGFtcCgpCiAgICB9KTsKICAgIGF3YWl0IFByb21pc2UucmFjZShbIGVudmlvLCBuZXcgUHJvbWlzZSgoXyxyZWopPT5zZXRUaW1lb3V0KCgpPT5yZWoobmV3IEVycm9yKCd0aW1lb3V0JykpLCAyMDAwMCkpIF0pOwogICAgbHNTZXQoJ2Noa19pZCcsIGlkKTsgbHNTZXQoJ2Noa191bHRpbWEnLCBTdHJpbmcoRGF0ZS5ub3coKSkpOwogICAgY29uc3QgaG9yYSA9IG5ldyBEYXRlKCkudG9Mb2NhbGVUaW1lU3RyaW5nKCdlcy1NWCcsIHsgaG91cjonMi1kaWdpdCcsIG1pbnV0ZTonMi1kaWdpdCcgfSk7CiAgICAkKCdwYXNvRm90bycpLmNsYXNzTGlzdC5hZGQoJ2hpZGRlbicpOyAkKCdwYXNvTGlzdG8nKS5jbGFzc0xpc3QucmVtb3ZlKCdoaWRkZW4nKTsKICAgICQoJ2xpc3RvSWNvbm8nKS50ZXh0Q29udGVudCA9ICfinIUnOwogICAgJCgnbGlzdG9UZXh0bycpLnRleHRDb250ZW50ID0gJ0NoZWNhZGEgZW52aWFkYSBhIGxhcyAnICsgaG9yYSArIChub21icmVzUHVibGljb3MgJiYgbm9tYnJlc1B1YmxpY29zW2lkXSA/ICcsICcgKyBub21icmVzUHVibGljb3NbaWRdIDogJycpICsgJy4nOwogIH1jYXRjaChlKXsKICAgICQoJ2J0bkZvdG8nKS5kaXNhYmxlZCA9IGZhbHNlOwogICAgc2V0TXNnKCQoJ2VzdGFkb0ZvdG8nKSwgJ05vIHNlIHB1ZG8gZW52aWFyLiBSZXZpc2EgdHUgaW50ZXJuZXQgeSB2dWVsdmUgYSBlbXBlemFyLicsICdiYWQnKTsKICAgICQoJ2J0bkNhbmNlbGFyJykudGV4dENvbnRlbnQgPSAnVm9sdmVyIGEgZW1wZXphcic7CiAgfQogICQoJ2J0bkZvdG8nKS5kaXNhYmxlZCA9IGZhbHNlOwp9KTsKCi8vIEF5dWRhIHBhcmEgYWRtaW5pc3RyYWNpw7NuOiBhYnJpciBsYSBww6FnaW5hIGNvbiA/Y29vcmRzIG11ZXN0cmEgbGFzIGNvb3JkZW5hZGFzIGRlIGRvbmRlIGVzdMOhcyBwYXJhZG8KaWYobG9jYXRpb24uc2VhcmNoLmluZGV4T2YoJ2Nvb3JkcycpID49IDApewogIGRvY3VtZW50LmFkZEV2ZW50TGlzdGVuZXIoJ0RPTUNvbnRlbnRMb2FkZWQnLCAoKT0+ewogICAgY29uc3QgYm94ID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnZGl2Jyk7IGJveC5jbGFzc05hbWUgPSAnY2FyZCc7IGJveC5pbm5lckhUTUwgPSAnPGxhYmVsPkNvb3JkZW5hZGFzIGRlIGVzdGUgbHVnYXIgKHBhcmEgZGFyIGRlIGFsdGEgbGEgem9uYSk8L2xhYmVsPjxkaXYgY2xhc3M9Im1zZyBtb25vIiBpZD0iY29vcmRzVHh0Ij5CdXNjYW5kb+KApjwvZGl2Pic7CiAgICBkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCdtYWluJykucHJlcGVuZChib3gpOwogICAgbmF2aWdhdG9yLmdlb2xvY2F0aW9uLmdldEN1cnJlbnRQb3NpdGlvbihwPT57CiAgICAgICQoJ2Nvb3Jkc1R4dCcpLnRleHRDb250ZW50ID0gcC5jb29yZHMubGF0aXR1ZGUudG9GaXhlZCg2KSArICcsICcgKyBwLmNvb3Jkcy5sb25naXR1ZGUudG9GaXhlZCg2KSArICcgICjCsScgKyBNYXRoLnJvdW5kKHAuY29vcmRzLmFjY3VyYWN5KSArICcgbSknOwogICAgfSwgKCk9PnsgJCgnY29vcmRzVHh0JykudGV4dENvbnRlbnQgPSAnTm8gc2UgcHVkbyBvYnRlbmVyIGxhIHViaWNhY2nDs24uJzsgfSwgeyBlbmFibGVIaWdoQWNjdXJhY3k6dHJ1ZSwgdGltZW91dDoyMDAwMCB9KTsKICB9KTsKfQppbmljaWFyKCk7Cjwvc2NyaXB0Pgo8L2JvZHk+CjwvaHRtbD4K';
+function renderZonasCelular(){
+  const z = CONFIG.zonasCelular || [];
+  const el = document.getElementById('zonasLista');
+  if(!el) return;
+  if(!z.length){ el.innerHTML = '<span class="sub">Aún no hay zonas. Sin zonas, la página deja checar desde cualquier lugar.</span>'; return; }
+  el.innerHTML = '<table><thead><tr><th>Zona</th><th>Latitud</th><th>Longitud</th><th>Radio</th><th></th></tr></thead><tbody>' +
+    z.map((x,i)=>`<tr><td><b>${x.nombre}</b></td><td class="mono">${x.lat}</td><td class="mono">${x.lng}</td><td>${x.radio} m</td><td><button class="btn secondary small" data-zdel="${i}">Quitar</button></td></tr>`).join('') + '</tbody></table>';
+  el.querySelectorAll('[data-zdel]').forEach(b=>b.addEventListener('click', async ()=>{
+    CONFIG.zonasCelular.splice(+b.dataset.zdel,1); await saveStorage(); renderZonasCelular();
+  }));
+}
+document.getElementById('btnZonaUbic').addEventListener('click', ()=>{
+  const m = document.getElementById('zonaMsg');
+  if(!navigator.geolocation){ m.textContent = 'Este navegador no da ubicación.'; return; }
+  m.textContent = 'Buscando ubicación…';
+  navigator.geolocation.getCurrentPosition(p=>{
+    document.getElementById('zonaLat').value = p.coords.latitude.toFixed(6);
+    document.getElementById('zonaLng').value = p.coords.longitude.toFixed(6);
+    m.textContent = `Listo (precisión ±${Math.round(p.coords.accuracy)} m). Si no estás en la zona, escribe las coordenadas a mano.`;
+  }, ()=>{ m.textContent = 'No se pudo obtener la ubicación (permite el permiso o escribe las coordenadas).'; }, { enableHighAccuracy:true, timeout:20000 });
+});
+document.getElementById('btnZonaAdd').addEventListener('click', async ()=>{
+  const nombre = document.getElementById('zonaNombre').value.trim();
+  const lat = parseFloat(document.getElementById('zonaLat').value.replace(',','.'));
+  const lng = parseFloat(document.getElementById('zonaLng').value.replace(',','.'));
+  const radio = Math.max(20, +document.getElementById('zonaRadio').value || 150);
+  if(!nombre || isNaN(lat) || isNaN(lng)){ toast('Escribe el nombre y las coordenadas de la zona.'); return; }
+  if(!CONFIG.zonasCelular) CONFIG.zonasCelular = [];
+  CONFIG.zonasCelular.push({ nombre, lat, lng, radio });
+  await saveStorage(); renderZonasCelular();
+  ['zonaNombre','zonaLat','zonaLng'].forEach(i=>document.getElementById(i).value='');
+  toast('Zona agregada. Descarga de nuevo checar.html para que la use.');
+});
+document.getElementById('btnGenChecar').addEventListener('click', ()=>{
+  let cfg = null;
+  try{ cfg = JSON.parse(localStorage.getItem(LS_PREFIX+'firebaseConfig')||'null'); }catch(e){}
+  if(!cfg || !cfg.apiKey){ toast('Primero conecta Firebase en "Sincronización en la nube".'); return; }
+  const pub = { apiKey:cfg.apiKey, authDomain:cfg.authDomain, projectId:cfg.projectId, storageBucket:cfg.storageBucket, messagingSenderId:cfg.messagingSenderId, appId:cfg.appId }; // sin correo ni contraseña del administrador
+  const bin = atob(CHECAR_TEMPLATE_B64);
+  let html = decodeURIComponent(escape(bin));
+  const safe = o => JSON.stringify(o).replace(/</g,'\\u003c');
+  html = html.replace('/*__FIREBASE_CONFIG__*/null', ()=>safe(pub))
+             .replace('/*__ZONAS__*/[]', ()=>safe(CONFIG.zonasCelular||[]))
+             .replace('/*__EMPRESA__*/""', ()=>safe(CONFIG.empresaNombre||''));
+  const blob = new Blob([html], { type:'text/html;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'checar.html';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+  toast('checar.html descargado. Súbelo a GitHub junto a index.html.');
+});
+function verFotoChecada(id, ts){
+  if(!CLOUD_ENABLED || !fbDb){ toast('Conecta la nube para ver la foto.'); return; }
+  fbDb.collection('bm160sync_fotos').doc(`${id}_${ts}`).get().then(d=>{
+    if(!d.exists){ toast('Esa foto aún no está disponible.'); return; }
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:99;display:flex;align-items:center;justify-content:center;';
+    ov.innerHTML = `<div style="background:#fff;padding:12px;border-radius:12px;text-align:center;"><img src="${d.data().foto}" style="max-width:80vw;max-height:70vh;border-radius:8px;"><div style="margin-top:8px;"><button class="btn">Cerrar</button></div></div>`;
+    ov.addEventListener('click', e=>{ if(e.target===ov || e.target.tagName==='BUTTON') ov.remove(); });
+    document.body.appendChild(ov);
+  }).catch(()=>toast('No se pudo cargar la foto.'));
+}
 
 /* ---------- impresión ---------- */
 function nowStamp(){
@@ -5858,6 +5958,11 @@ function renderMonitoreoDia(){
       </tr>`;
     });
     html += `</tbody></table>`;
+  }
+  const celHoy = PUNCHES.filter(p=>p.fecha===hoy && p.origen==='celular').sort((a,b)=>b.ts-a.ts);
+  if(celHoy.length){
+    html += `<h3 style="margin:22px 0 8px;">Checadas por celular de hoy</h3><table><thead><tr><th>Empleado</th><th>Hora</th><th>Zona</th><th>Distancia</th><th>Foto</th></tr></thead><tbody>` +
+      celHoy.map(p=>`<tr><td><b>${employeeDisplayName(p.id)}</b> <span class="mono">(${p.id})</span></td><td class="mono">${p.hora.slice(0,5)}</td><td>${p.zona||'—'}</td><td>${p.dist>=0 ? p.dist+' m' : '—'}</td><td>${p.foto ? `<button class="btn secondary small" onclick="verFotoChecada('${p.id}',${p.ts})">📷 Ver</button>` : '—'}</td></tr>`).join('') + `</tbody></table>`;
   }
   area.innerHTML = html;
   document.getElementById('monitoreoDiaHora').textContent = new Date().toLocaleTimeString('es-MX');
