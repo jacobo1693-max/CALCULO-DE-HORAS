@@ -5988,8 +5988,13 @@ function renderMonitoreoDia(){
   }
   const celHoy = PUNCHES.filter(p=>p.fecha===hoy && p.origen==='celular').sort((a,b)=>b.ts-a.ts);
   if(celHoy.length){
-    html += `<h3 style="margin:22px 0 8px;">Checadas por celular de hoy</h3><table><thead><tr><th>Empleado</th><th>Hora</th><th>Zona</th><th>Distancia</th><th>Foto</th></tr></thead><tbody>` +
-      celHoy.map(p=>`<tr><td><b>${employeeDisplayName(p.id)}</b> <span class="mono">(${p.id})</span></td><td class="mono">${p.hora.slice(0,5)}</td><td>${p.zona||'—'}</td><td>${p.dist>=0 ? p.dist+' m' : '—'}</td><td>${p.foto ? `<button class="btn secondary small" onclick="verFotoChecada('${p.id}',${p.ts})">📷 Ver</button>` : '—'}</td></tr>`).join('') + `</tbody></table>`;
+    html += `<h3 style="margin:22px 0 8px;">Checadas por celular de hoy</h3><table><thead><tr><th>Empleado</th><th>Tipo</th><th>Hora</th><th>Zona</th><th>Distancia</th><th>Foto</th></tr></thead><tbody>` +
+      celHoy.map(p=>{
+        const delDia = PUNCHES.filter(x=>x.id===p.id && x.fecha===p.fecha).sort((a,b)=>a.ts-b.ts);
+        const n = delDia.findIndex(x=>x.ts===p.ts);
+        const tipo = n<0 ? '—' : (n%2===0 ? '<span class="tag ok">Entrada</span>' : '<span class="tag late">Salida</span>');
+        return `<tr><td><b>${employeeDisplayName(p.id)}</b> <span class="mono">(${p.id})</span></td><td>${tipo}</td><td class="mono">${p.hora.slice(0,5)}</td><td>${p.zona||'—'}</td><td>${p.dist>=0 ? p.dist+' m' : '—'}</td><td>${p.foto ? `<button class="btn secondary small" onclick="verFotoChecada('${p.id}',${p.ts})">📷 Ver</button>` : '—'}</td></tr>`;
+      }).join('') + `</tbody></table>`;
   }
   area.innerHTML = html;
   document.getElementById('monitoreoDiaHora').textContent = new Date().toLocaleTimeString('es-MX');
