@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16233b">
+<title>Mis checadas</title>
+<style>
+  :root{ --bg:#eef2f6; --card:#fff; --ink:#16233b; --soft:#5d6b82; --line:#d8e0ea; --brand:#1f3a5f; --ok:#18794e; --bad:#b42318; --warn:#b54708; }
+  @media (prefers-color-scheme: dark){ :root{ --bg:#0e1626; --card:#16233b; --ink:#eef2f8; --soft:#9fb0c9; --line:#2a3b58; --brand:#4f86d6; --ok:#4cc38a; --bad:#ff8a7a; --warn:#f5b45e; } }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; display:flex; justify-content:center; }
+  main{ width:100%; max-width:480px; padding:18px 14px 30px; }
+  h1{ font-size:20px; margin:4px 0 0; } .sub{ color:var(--soft); font-size:14px; margin:2px 0 14px; }
+  .tabs{ display:flex; gap:8px; margin-bottom:12px; }
+  .tabs button{ flex:1; padding:12px 6px; border-radius:12px; border:1.5px solid var(--line); background:var(--card); color:var(--ink); font-size:15px; font-weight:700; }
+  .tabs button.on{ background:var(--brand); border-color:var(--brand); color:#fff; }
+  .nav{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  .nav button{ border:1.5px solid var(--line); background:var(--card); color:var(--ink); border-radius:10px; padding:8px 14px; font-size:18px; }
+  .nav button:disabled{ opacity:.35; } .nav .t{ font-weight:700; text-align:center; font-size:15px; }
+  .dia{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:10px; }
+  .dia.hoy{ border-color:var(--brand); }
+  .dh{ display:flex; justify-content:space-between; font-weight:700; margin-bottom:6px; } .dh span{ color:var(--soft); font-weight:600; font-size:13px; }
+  .r{ display:flex; justify-content:space-between; padding:5px 0; border-top:1px dashed var(--line); font-size:16px; } .r b{ font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .vacio{ color:var(--soft); font-size:14px; }
+  .msg{ font-size:15px; margin:14px 0; } .bad{ color:var(--bad); } .small{ font-size:12px; color:var(--soft); margin-top:14px; line-height:1.45; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="nombre">Mis checadas</h1>
+  <p class="sub" id="act"></p>
+  <div class="msg" id="msg">Cargando…</div>
+  <div id="app" style="display:none">
+    <div class="tabs"><button data-v="hoy" class="on">Hoy</button><button data-v="sem">Semana</button><button data-v="mes">Mes</button></div>
+    <div class="nav" id="nav" style="display:none"><button id="prev">‹</button><div class="t" id="navT"></div><button id="next">›</button></div>
+    <div id="lista"></div>
+  </div>
+  <p class="small">Aquí ves solo tus propias checadas. Se actualizan cada pocos minutos, no al instante. Si falta alguna o hay un error, avisa a administración. No compartas este enlace.</p>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const FIREBASE_CONFIG = {"apiKey":"AIzaSyBBqMqmu_pK1wqGRB7T8WgkNRwJZ9nwdFI","authDomain":"reloj-checador-bm160.firebaseapp.com","projectId":"reloj-checador-bm160","storageBucket":"reloj-checador-bm160.firebasestorage.app","messagingSenderId":"897722599026","appId":"1:897722599026:web:7d00e3e7e9b0cf7ed9a4eb"};
+const $ = id => document.getElementById(id);
+const DN = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'], MN = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+let datos = null, vista = 'hoy', off = 0;
+const pad = n => String(n).padStart(2,'0');
+const iso = d => d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
+const parse = s => new Date(s + 'T00:00:00');
+function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+function etiquetas(n){
+  if(n === 1) return ['Entrada'];
+  if(n === 2) return ['Entrada','Salida'];
+  const base = ['Entrada','Salida a comer','Regreso de comer','Salida'], out = [];
+  for(let i=0;i<n;i++) out.push(i < 4 ? base[i] : 'Checada ' + (i+1));
+  return out;
+}
+function diaHtml(f, hoyIso){
+  const d = parse(f), h = (datos.dias || {})[f] || [];
+  const tit = DN[d.getDay()] + ' ' + d.getDate() + ' de ' + MN[d.getMonth()];
+  if(!h.length) return '<div class="dia' + (f===hoyIso?' hoy':'') + '"><div class="dh">' + tit + '</div><div class="vacio">Sin checadas</div></div>';
+  const et = etiquetas(h.length);
+  return '<div class="dia' + (f===hoyIso?' hoy':'') + '"><div class="dh">' + tit + '<span>' + h.length + ' checada' + (h.length>1?'s':'') + '</span></div>' +
+    h.map((x,i)=>'<div class="r"><span>' + et[i] + '</span><b>' + x.slice(0,5) + '</b></div>').join('') + '</div>';
+}
+function rango(){
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  if(vista === 'hoy') return { ini:hoy, fin:hoy, t:'Hoy', nav:false };
+  if(vista === 'sem'){
+    const sd = (datos.ini != null) ? datos.ini : 1;
+    let diff = hoy.getDay() - sd; if(diff < 0) diff += 7;
+    const ini = new Date(hoy); ini.setDate(hoy.getDate() - diff + off*7);
+    const fin = new Date(ini); fin.setDate(ini.getDate() + 6);
+    return { ini, fin, t: ini.getDate() + ' ' + MN[ini.getMonth()].slice(0,3) + ' – ' + fin.getDate() + ' ' + MN[fin.getMonth()].slice(0,3), nav:true, min:off <= -4, max:off >= 0 };
+  }
+  const ini = new Date(hoy.getFullYear(), hoy.getMonth() + off, 1), fin = new Date(hoy.getFullYear(), hoy.getMonth() + off + 1, 0);
+  return { ini, fin, t: MN[ini.getMonth()] + ' ' + ini.getFullYear(), nav:true, min:off <= -1, max:off >= 0 };
+}
+function pintar(){
+  const r = rango(), hoyIso = iso(new Date());
+  $('nav').style.display = r.nav ? 'flex' : 'none';
+  $('navT').textContent = r.t; $('prev').disabled = !!r.min; $('next').disabled = !!r.max;
+  const dias = []; for(let d = new Date(r.ini); d <= r.fin; d.setDate(d.getDate()+1)) dias.push(iso(d));
+  const hasta = dias.filter(f => f <= hoyIso);
+  $('lista').innerHTML = (hasta.length ? hasta.reverse() : dias).map(f => diaHtml(f, hoyIso)).join('');
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+  vista = b.dataset.v; off = 0; pintar();
+});
+$('prev').onclick = () => { off--; pintar(); }; $('next').onclick = () => { off++; pintar(); };
+async function iniciar(){
+  const q = new URLSearchParams(location.search).get('t');
+  if(q){ lsSet('mis_t', q); history.replaceState(null, '', location.pathname); }
+  const t = q || lsGet('mis_t');
+  if(!FIREBASE_CONFIG){ $('msg').textContent = 'Página sin configurar.'; $('msg').className = 'msg bad'; return; }
+  if(!t){ $('msg').textContent = 'Abre el enlace personal que te dio administración.'; $('msg').className = 'msg bad'; return; }
+  try{
+    firebase.initializeApp(FIREBASE_CONFIG); await firebase.auth().signInAnonymously();
+    const d = await firebase.firestore().collection('bm160sync_mis').doc(t).get();
+    if(!d.exists){ $('msg').textContent = 'Este enlace no es válido o ya fue cambiado. Pide uno nuevo a administración. Si es nuevo, espera unos minutos: tarda en activarse.'; $('msg').className = 'msg bad'; return; }
+    datos = d.data(); $('msg').style.display = 'none'; $('app').style.display = 'block';
+    $('nombre').textContent = 'Mis checadas' + (datos.nombre ? ' — ' + datos.nombre : '');
+    $('act').textContent = datos.act ? 'Actualizado: ' + datos.act : '';
+    pintar();
+  }catch(e){ $('msg').textContent = 'No se pudo cargar. Revisa tu internet e intenta de nuevo.'; $('msg').className = 'msg bad'; }
+}
+iniciar();
+</script>
+</body>
+</html>

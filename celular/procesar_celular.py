@@ -31,7 +31,7 @@ import time
 import math
 import base64
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding
@@ -198,6 +198,70 @@ def procesar_tablet(db, empleados, clave, ultimas):
     return n_ok
 
 
+MIS_CADA_MIN = 20     # cada cuántos minutos se actualiza "Mis checadas"
+DIAS_MIS = 35         # cuántos días atrás se publican
+
+
+def cargar_mis(db):
+    """Enlaces personales: {numero_empleado: clave} y día de inicio de la semana de nómina (0=domingo)."""
+    try:
+        doc = db.collection("bm160sync").document("config").get()
+        if doc.exists:
+            cfg = json.loads(doc.to_dict().get("value", "{}"))
+            toks = {str(k): str(v) for k, v in (cfg.get("misChecadas") or {}).items() if v and len(str(v)) >= 16}
+            ini = cfg.get("diaInicioSemana")
+            return toks, (int(ini) if ini is not None else 1)
+    except Exception as e:
+        log(f"No pude leer los enlaces de Mis checadas: {e}")
+    return None, 1
+
+
+def checadas_de(db, id_, desde_ms, hasta_ms):
+    col = db.collection("bm160sync_punches")
+    try:
+        # los documentos se llaman "<id>_<ts>": se pide solo el rango de fechas de ESTE empleado
+        q = col.where("__name__", ">=", col.document(f"{id_}_{desde_ms}")).where("__name__", "<=", col.document(f"{id_}_{hasta_ms}"))
+        docs = [d.to_dict() or {} for d in q.stream()]
+    except Exception as e:
+        log(f"Consulta por rango falló ({e}); uso consulta completa para {id_}")
+        docs = [d.to_dict() or {} for d in col.where("id", "==", id_).stream()]
+    return [p for p in docs if str(p.get("id")) == id_ and desde_ms <= int(p.get("ts", 0)) <= hasta_ms]
+
+
+def publicar_mis(db, empleados, tokens, ini_sem, cache):
+    """Publica, por cada enlace personal, SOLO las checadas de ese trabajador (bm160sync_mis/<clave>)."""
+    ahora = datetime.now()
+    desde = (ahora - timedelta(days=DIAS_MIS)).replace(hour=0, minute=0, second=0, microsecond=0)
+    desde_ms, hasta_ms = int(desde.timestamp() * 1000), int((ahora + timedelta(days=1)).timestamp() * 1000)
+    for tok in [t for t in list(cache) if t not in tokens.values()]:
+        db.collection("bm160sync_mis").document(tok).delete()
+        cache.pop(tok, None)
+        log("Enlace de Mis checadas quitado.")
+    for id_, tok in tokens.items():
+        try:
+            pun = sorted(checadas_de(db, id_, desde_ms, hasta_ms), key=lambda p: p.get("ts", 0))
+            dias = {}
+            for p in pun:
+                h = str(p.get("hora", ""))
+                lst = dias.setdefault(str(p.get("fecha", "")), [])
+                if h and h not in lst:
+                    lst.append(h)
+            nombre = (empleados.get(id_, {}).get("nombre") or "").strip()
+            nombre = nombre.split(" ")[0].capitalize() if nombre else ""
+            firma = json.dumps([dias, ini_sem, nombre], sort_keys=True)
+            antes = cache.get(tok)
+            if antes and antes[0] == firma and time.time() - antes[1] < 2 * 3600:
+                continue
+            db.collection("bm160sync_mis").document(tok).set({
+                "id": id_, "nombre": nombre, "dias": dias, "ini": ini_sem,
+                "act": ahora.strftime("%d/%m/%Y %H:%M"),
+            })
+            cache[tok] = (firma, time.time())
+            log(f"Mis checadas publicado: {id_} {nombre} ({len(pun)} checadas)")
+        except Exception as e:
+            log(f"No pude publicar Mis checadas de {id_}: {e}")
+
+
 def cargar_empleados(db):
     emp = {}
     for d in db.collection("bm160sync_employees").stream():
@@ -304,6 +368,7 @@ def main():
     empleados, t_emp = {}, 0
     zonas, t_zon = None, 0
     clave_tablet = None
+    mis_tokens, mis_ini, t_mis, mis_cache = {}, 1, 0, {}
     ultimas = {}
     usados = set()
     log("Procesador de checadas por celular iniciado. Ctrl+C para detener.")
@@ -317,7 +382,16 @@ def main():
             if ahora - t_zon > REFRESCAR_ZONAS_MIN * 60:
                 zonas = cargar_zonas(db)
                 clave_tablet = cargar_clave_tablet(db)
+                nuevos, mis_ini = cargar_mis(db)
+                if nuevos is not None:
+                    if nuevos != mis_tokens:
+                        t_mis = 0
+                    mis_tokens = nuevos
                 t_zon = ahora
+            if mis_tokens or mis_cache:
+                if ahora - t_mis > MIS_CADA_MIN * 60:
+                    publicar_mis(db, empleados, mis_tokens, mis_ini, mis_cache)
+                    t_mis = ahora
             procesar_registros(db, empleados)
             nt = procesar_tablet(db, empleados, clave_tablet, ultimas)
             if nt:

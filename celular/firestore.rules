@@ -46,6 +46,13 @@ service cloud.firestore {
       allow read, update, delete: if false;
     }
 
+    // "Mis checadas": cada trabajador lee SOLO su documento (la clave larga es el nombre del documento).
+    match /bm160sync_mis/{doc} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow write: if esAdmin();
+    }
+
     // Lo que manda el celular: solo se puede CREAR, nunca leer ni modificar.
     match /bm160sync_mobile/{doc} {
       allow create: if request.auth != null
